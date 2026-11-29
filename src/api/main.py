@@ -3,6 +3,7 @@ from typing import Dict, Any
 from fastapi import FastAPI, HTTPException, Depends
 from sqlalchemy.orm import Session
 import joblib
+import pandas as pd
 from pydantic import BaseModel, Field
 from loguru import logger
 

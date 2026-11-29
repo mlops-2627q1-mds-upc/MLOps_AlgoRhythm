@@ -1,5 +1,6 @@
 services:
   algorythm-api:
+    image: ${API_IMAGE:-algorythm-mlops-api:local}
     build:
       context: .
       dockerfile: Dockerfile
