@@ -1,7 +1,6 @@
 """Operations that coordinate user behavior and ownership checks."""
 
 from typing import Any
-from uuid import UUID
 
 from src.domain.user import User
 
@@ -10,7 +9,7 @@ class UserService:
     """Coordinate user operations (the ``System`` lifeline in the UML)."""
 
     @staticmethod
-    def ensure_owner(target_user: User, actor_id: UUID | str) -> None:
+    def ensure_owner(target_user: User, actor_id: int | str) -> None:
         """Raise a PermissionError if the actor is not the owner of the target user."""
         if str(actor_id) != target_user.get_id():
             raise PermissionError("A user can only access or modify their own account.")
@@ -19,7 +18,7 @@ class UserService:
     def add_song(
         user: User,
         song: dict[str, Any],
-        authenticated_user_id: UUID | str,
+        authenticated_user_id: int | str,
     ) -> None:
         """Check that the caller owns the account, then add the song.
 
