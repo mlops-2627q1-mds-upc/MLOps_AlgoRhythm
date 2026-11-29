@@ -1,12 +1,18 @@
 from contextlib import asynccontextmanager
 from typing import Dict, Any
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
+from sqlalchemy.orm import Session
 import joblib
 import pandas as pd
 from pydantic import BaseModel, Field
 from loguru import logger
 
 from src.config import MODELS_DIR
+
+from src.api.auth import get_current_user, get_admin_user
+from src.database import get_db
+from src.domain.user import User
+from src.domain import UserService
 
 # ------------------------------------------------------------------------------
 # 1. Variables globales y carga del modelo
@@ -58,20 +64,20 @@ class SongFeatures(BaseModel):
     la popularidad de una sola canción.
     Ajusta los nombres de las columnas a las características exactas de tu dataset.
     """
-    danceability: float = Field(..., example=0.65, description="Bailabilidad de la canción (0.0 a 1.0)")
-    energy: float = Field(..., example=0.82, description="Energía de la canción (0.0 a 1.0)")
-    key: int = Field(..., example=5, description="Tono de la canción (Pitch Class Notation)")
-    loudness: float = Field(..., example=-4.2, description="Volumen general en dB")
-    mode: int = Field(..., example=1, description="Modalidad (1 = Mayor, 0 = Menor)")
-    speechiness: float = Field(..., example=0.05, description="Presencia de palabras habladas")
-    acousticness: float = Field(..., example=0.12, description="Acústica de la canción")
-    instrumentalness: float = Field(..., example=0.001, description="Probabilidad de que sea instrumental")
-    liveness: float = Field(..., example=0.18, description="Presencia de audiencia en vivo")
-    valence: float = Field(..., example=0.55, description="Positividad musical (0.0 a 1.0)")
-    tempo: float = Field(..., example=122.0, description="Tempo estimado en BPM")
-    duration_ms: int = Field(..., example=210000, description="Duración de la canción en milisegundos")
-    explicit: int = Field(..., example=0, description="1 si tiene contenido explícito, 0 en caso contrario")
-    genre: str = Field(..., example="pop", description="Género musical de la canción")
+    danceability: float = Field(..., json_schema_extra={"example": 0.65}, description="Bailabilidad de la canción (0.0 a 1.0)")
+    energy: float = Field(..., json_schema_extra={"example": 0.82}, description="Energía de la canción (0.0 a 1.0)")
+    key: int = Field(..., json_schema_extra={"example": 5}, description="Tono de la canción (Pitch Class Notation)")
+    loudness: float = Field(..., json_schema_extra={"example": -4.2}, description="Volumen general en dB")
+    mode: int = Field(..., json_schema_extra={"example": 1}, description="Modalidad (1 = Mayor, 0 = Menor)")
+    speechiness: float = Field(..., json_schema_extra={"example": 0.05}, description="Presencia de palabras habladas")
+    acousticness: float = Field(..., json_schema_extra={"example": 0.12}, description="Acústica de la canción")
+    instrumentalness: float = Field(..., json_schema_extra={"example": 0.001}, description="Probabilidad de que sea instrumental")
+    liveness: float = Field(..., json_schema_extra={"example": 0.18}, description="Presencia de audiencia en vivo")
+    valence: float = Field(..., json_schema_extra={"example": 0.55}, description="Positividad musical (0.0 a 1.0)")
+    tempo: float = Field(..., json_schema_extra={"example": 122.0}, description="Tempo estimado en BPM")
+    duration_ms: int = Field(..., json_schema_extra={"example": 210000}, description="Duración de la canción en milisegundos")
+    explicit: int = Field(..., json_schema_extra={"example": 0}, description="1 si tiene contenido explícito, 0 en caso contrario")
+    genre: str = Field(..., json_schema_extra={"example": "pop"}, description="Género musical de la canción")
     
     # Si tu dataset ya fue featurizado a columnas One-Hot u omitió variables de texto,
     # asegúrate de incluir las columnas exactamente como las espera X_train.
@@ -79,8 +85,47 @@ class SongFeatures(BaseModel):
 
 class PredictionOutput(BaseModel):
     """Esquema de respuesta simple y directo."""
-    predicted_popularity: float = Field(..., example=75.4, description="Popularidad predicha para la canción")
+    predicted_popularity: float = Field(..., json_schema_extra={"example": 75.4}, description="Popularidad predicha para la canción")
 
+
+
+# -------------- TEST AUTHORIZATION --------------
+
+@app.get("/public-endpoint")
+def function_public_endpoint():
+    return {"message": "Welcome! Anyone can access this endpoint."}
+
+@app.get("/signed-in-endpoint")
+def function_signed_endpoint(current_user: User = Depends(get_current_user)):
+    return {
+        "message": f"Hello {current_user.username}! You have access to this signed endpoint.",
+        "user_role": current_user.role
+    }
+
+@app.get("/users/{user_id}/owner-endpoint")
+def function_owner_endpoint(
+    user_id: int,
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        UserService.ensure_owner(current_user, user_id)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "message": "You are the owner of this account.",
+        "user_role": current_user.role,
+    }
+
+@app.get("/admin-endpoint")
+def function_admin_endpoint(current_user: User = Depends(get_admin_user)):
+    return {
+        "message": f"Hello {current_user.username}! You have access to this admin endpoint.",
+        "user_role": current_user.role
+    }
 
 # ------------------------------------------------------------------------------
 # 3. Endpoints de la API
@@ -92,6 +137,24 @@ def health_check() -> Dict[str, str]:
         raise HTTPException(status_code=503, detail="El modelo aún no está listo o falló al cargar.")
     return {"status": "ok", "model_loaded": "true"}
 
+@app.post("/users/{user_id}/songs")
+def add_user_song(
+    user_id: int,
+    song: SongFeatures,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    target_user = db.query(User).filter(User.user_id == user_id).first()
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    try:
+        UserService.add_song(target_user, song.model_dump(), current_user.get_id())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    db.commit()
+    return {"status": "saved"}
 
 @app.post("/predict", response_model=PredictionOutput, tags=["Inferencia"])
 def predict(features: SongFeatures) -> PredictionOutput:

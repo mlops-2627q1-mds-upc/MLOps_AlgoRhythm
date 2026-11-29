@@ -65,3 +65,34 @@ The model predicts Spotify’s popularity score, not general music quality or an
    ```bash
    pytest -v
    ```
+
+## API continuous delivery
+
+The `Build and deploy API` GitHub Actions workflow can check whether a GitHub-hosted
+runner can reach the FIB VM over SSH. Its `deploy` mode retrieves the DVC-managed model
+from DagsHub, builds and smoke-tests the API container, publishes a commit-tagged image
+to GitHub Container Registry, deploys it to the VM, and checks the deployed `/health`
+endpoint. Pushes to `dev` run only the network check; they do not deploy. Deployment
+can be started manually after the CI workflow is coordinated. After CI is pushed, CD
+should be connected to run only after CI succeeds.
+
+Configure these repository Actions secrets before running the workflow:
+
+| Secret | Value |
+| --- | --- |
+| `DAGSHUB_USER` | DagsHub username with read access to the model remote |
+| `DAGSHUB_TOKEN` | DagsHub access token with read access to the model remote |
+| `VM_HOST` | `nattech.fib.upc.edu` |
+| `VM_USER` | `alumne` |
+| `VM_SSH_KEY` | Private SSH key matching a public key authorized on the VM |
+| `VM_SSH_PORT` | `22056` |
+| `VM_DEPLOY_PATH` | `/home/alumne/MLOps_AlgoRhythm` |
+| `API_HEALTH_URL` | `http://nattech.fib.upc.edu:40560/health` |
+
+The VM must have Docker Engine and the Docker Compose plugin installed, allow SSH from
+the selected runner, and allow inbound traffic to the API port. The workflow's default
+manual mode checks only TCP network reachability; it does not use the SSH key. If that
+check fails because the VM requires the UPC VPN, use a runner inside the UPC network or
+another approved network path. The workflow uses its short-lived `GITHUB_TOKEN` to push
+and pull the image; no separate registry token is needed. Deployment is not complete
+until the repository secrets are configured and a workflow run succeeds.
