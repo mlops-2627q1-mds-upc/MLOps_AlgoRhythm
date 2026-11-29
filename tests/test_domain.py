@@ -63,7 +63,7 @@ def test_user_service_add_song_allows_account_owner():
     )
     song = {"title": "Example track"}
 
-    UserService.add_song(user, song, user.get_id())
+    UserService.add_song(user, song, user.user_id)
 
     assert user.stored_songs == [song]
 

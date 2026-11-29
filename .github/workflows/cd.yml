@@ -1,0 +1,156 @@
+name: Build and deploy API
+
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select a connectivity check or deploy the API
+        required: true
+        type: choice
+        options:
+          - connectivity-check
+          - deploy
+        default: connectivity-check
+
+permissions:
+  contents: read
+
+jobs:
+  check-vm-connectivity:
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check SSH network reachability from a GitHub-hosted runner
+        shell: bash
+        run: |
+          echo 'Checking DNS resolution for nattech.fib.upc.edu'
+          getent hosts nattech.fib.upc.edu
+          echo 'Checking TCP connectivity to nattech.fib.upc.edu:22056'
+          if timeout 10 bash -c '</dev/tcp/nattech.fib.upc.edu/22056'; then
+            echo 'TCP connection succeeded. This confirms network reachability only; it does not test SSH authentication.'
+          else
+            echo 'TCP connection failed. The GitHub-hosted runner cannot reach the VM SSH port. Do not add the deployment SSH key until a reachable runner or network path is available.' >&2
+            exit 1
+          fi
+
+  build-test-deploy:
+    needs: check-vm-connectivity
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'deploy' && needs.check-vm-connectivity.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+      VM_SSH_PORT: ${{ secrets.VM_SSH_PORT }}
+      VM_DEPLOY_PATH: ${{ secrets.VM_DEPLOY_PATH }}
+      API_HEALTH_URL: ${{ secrets.API_HEALTH_URL }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Check required deployment secrets
+        shell: bash
+        run: |
+          required=(DAGSHUB_USER DAGSHUB_TOKEN VM_HOST VM_USER VM_SSH_KEY VM_DEPLOY_PATH API_HEALTH_URL)
+          missing=()
+          for name in "${required[@]}"; do
+            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
+          done
+          if ((${#missing[@]})); then
+            printf 'Missing repository Actions secrets: %s\n' "${missing[*]}" >&2
+            exit 1
+          fi
+          if [[ ! "$VM_DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]]; then
+            echo 'VM_DEPLOY_PATH must be an absolute path containing only letters, digits, _, ., /, or -.' >&2
+            exit 1
+          fi
+          if [[ -z "$VM_SSH_PORT" ]]; then echo 'VM_SSH_PORT=22' >> "$GITHUB_ENV"; fi
+
+      - name: Set up Python for DVC
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Retrieve the versioned model from DagsHub
+        shell: bash
+        run: |
+          python -m pip install --upgrade 'dvc[http]>=3.0,<4'
+          dvc remote modify --local origin auth basic
+          dvc remote modify --local origin user "$DAGSHUB_USER"
+          dvc remote modify --local origin password "$DAGSHUB_TOKEN"
+          dvc pull models/random_forest.pkl
+          test -s models/random_forest.pkl
+
+      - name: Build API image
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:${GITHUB_SHA}"
+          echo "API_IMAGE=$image" >> "$GITHUB_ENV"
+          docker build --file Dockerfile --tag "$image" .
+
+      - name: Smoke test API container
+        shell: bash
+        run: |
+          docker run --detach --rm --name algorythm-api-smoke \
+            --publish 127.0.0.1:8080:8080 "$API_IMAGE"
+          cleanup() { docker stop algorythm-api-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/health >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            docker logs algorythm-api-smoke
+            echo 'The container did not become healthy.' >&2
+            exit 1
+          fi
+
+          response=$(curl --fail --silent --show-error \
+            --header 'Content-Type: application/json' \
+            --data '{"danceability":0.65,"energy":0.82,"key":5,"loudness":-4.2,"mode":1,"speechiness":0.05,"acousticness":0.12,"instrumentalness":0.001,"liveness":0.18,"valence":0.55,"tempo":122.0,"duration_ms":210000,"explicit":0,"genre":"pop"}' \
+            http://127.0.0.1:8080/predict)
+          RESPONSE="$response" python -c 'import json, math, os; value=json.loads(os.environ["RESPONSE"])["predicted_popularity"]; assert math.isfinite(value) and 0 <= value <= 100, value'
+
+      - name: Publish image to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push "$API_IMAGE"
+
+      - name: Deploy image to VM
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$VM_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          ssh-keyscan -p "$VM_SSH_PORT" "$VM_HOST" >> "$HOME/.ssh/known_hosts"
+          ssh_args=(-i "$HOME/.ssh/deploy_key" -p "$VM_SSH_PORT" -o IdentitiesOnly=yes)
+
+          ssh "${ssh_args[@]}" "$VM_USER@$VM_HOST" "mkdir -p '$VM_DEPLOY_PATH'"
+          scp -i "$HOME/.ssh/deploy_key" -P "$VM_SSH_PORT" \
+            -o IdentitiesOnly=yes docker-compose.yml \
+            "$VM_USER@$VM_HOST:$VM_DEPLOY_PATH/docker-compose.yml"
+
+          remote_command="docker login ghcr.io --username '$GITHUB_ACTOR' --password-stdin && cd '$VM_DEPLOY_PATH' && API_IMAGE='$API_IMAGE' docker compose pull algorythm-api && API_IMAGE='$API_IMAGE' docker compose up -d --no-build algorythm-api"
+          printf '%s' "$GH_TOKEN" | ssh "${ssh_args[@]}" "$VM_USER@$VM_HOST" "$remote_command"
+
+      - name: Verify deployed health endpoint
+        shell: bash
+        run: curl --fail --silent --show-error --retry 12 --retry-delay 5 "$API_HEALTH_URL"

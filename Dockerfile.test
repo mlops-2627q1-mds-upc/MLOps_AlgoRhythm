@@ -1,18 +1,21 @@
-FROM python:3.10-slim
+FROM python:3.11-slim
 
 WORKDIR /code
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential && \
+    rm -rf /var/lib/apt/lists/*
 
-# 1. Install test dependencies (includes pytest, httpx, etc.)
-COPY requirements-test.txt .
+COPY requirements.txt requirements-test.txt ./
+
 RUN pip install --no-cache-dir -r requirements-test.txt
 
-# 2. Copy model artifacts, source code, and tests
+# Include pytest configuration and registered markers
+COPY pyproject.toml ./
+
 COPY models/ ./models/
 COPY src/ ./src/
 COPY tests/ ./tests/
+COPY data/processed/test.csv ./data/processed/test.csv
 
-# 3. Default command to run pytest
 CMD ["python", "-m", "pytest"]

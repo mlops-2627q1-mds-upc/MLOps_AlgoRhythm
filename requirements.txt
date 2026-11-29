@@ -14,8 +14,10 @@ loguru
 typer
 tqdm
 
-sqlalchemy
-psycopg2-binary
+# Base de Datos
+sqlalchemy>=1.4.0
 psycopg[binary]
+
+# Seguridad y Autenticación
 PyJWT
 pwdlib[argon2]

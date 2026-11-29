@@ -33,7 +33,7 @@ class User(Base):
         return self.role == UserRole.ADMIN
 
     def add_song(self, song: dict[str, Any]) -> None:
-        """Add a song to this user's in-memory collection.
+        """Add a song record to this user's saved-song collection.
 
         The calling service is responsible for checking ownership before it
         invokes this operation.
