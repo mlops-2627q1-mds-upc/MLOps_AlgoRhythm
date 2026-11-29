@@ -196,3 +196,5 @@ models/random_forest.pkl
 
 # Ignore mlflow
 mlflow.db
+# Generated CI reports
+/reports/ci/

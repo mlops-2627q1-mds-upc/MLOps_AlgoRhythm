@@ -103,9 +103,22 @@ def function_signed_endpoint(current_user: User = Depends(get_current_user)):
     }
 
 @app.get("/users/{user_id}/owner-endpoint")
-def function_owner_endpoint(user_id: int, current_user: User = Depends(get_current_user)):
-    # logic done in userService
-    return None
+def function_owner_endpoint(
+    user_id: int,
+    current_user: User = Depends(get_current_user),
+):
+    try:
+        UserService.ensure_owner(current_user, user_id)
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail=str(exc),
+        ) from exc
+
+    return {
+        "message": "You are the owner of this account.",
+        "user_role": current_user.role,
+    }
 
 @app.get("/admin-endpoint")
 def function_admin_endpoint(current_user: User = Depends(get_admin_user)):

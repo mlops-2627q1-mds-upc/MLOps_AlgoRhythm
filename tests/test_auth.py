@@ -8,7 +8,7 @@ import pytest
 # Setup ephemeral in-memory SQLite database for testing
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
 test_engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, 
+    SQLALCHEMY_DATABASE_URL,
     connect_args={"check_same_thread": False},
     poolclass=StaticPool
 )
@@ -24,15 +24,26 @@ def override_get_db():
   finally:
     db.close()
 
-app.dependency_overrides[get_db] = override_get_db
 client = TestClient(app)
 
 @pytest.fixture(autouse=True)
 def setup_database():
-  Base.metadata.create_all(bind=test_engine)
-  yield
-  Base.metadata.drop_all(bind=test_engine)
+    # Preserve existing dependency overrides
+    previous_overrides = app.dependency_overrides.copy()
 
+    # Configure isolated test database
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        Base.metadata.create_all(bind=test_engine)
+        yield
+    finally:
+        # Restore dependency overrides
+        app.dependency_overrides.clear()
+        app.dependency_overrides.update(previous_overrides)
+
+        # Clean up test database
+        Base.metadata.drop_all(bind=test_engine)
 
 # TEST: Public Endpoint
 def test_public_endpoint():
