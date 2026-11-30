@@ -198,3 +198,6 @@ models/random_forest.pkl
 mlflow.db
 # Generated CI reports
 /reports/ci/
+
+# Environment backups
+.env.backup

@@ -5,6 +5,7 @@ from typing import Any
 
 from src.database import Base
 
+
 class UserRole(str, enum.Enum):
     ADMIN = "ADMIN"
     USER = "USER"

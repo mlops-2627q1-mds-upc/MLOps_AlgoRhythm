@@ -2,7 +2,6 @@
 fastapi
 uvicorn
 pydantic
-sqlalchemy>=1.4.0
 
 # Ciencia de Datos e Inferencia de ML
 scikit-learn
@@ -14,3 +13,11 @@ python-dotenv
 loguru
 typer
 tqdm
+
+# Base de Datos
+sqlalchemy>=1.4.0
+psycopg[binary]
+
+# Seguridad y Autenticación
+PyJWT
+pwdlib[argon2]
