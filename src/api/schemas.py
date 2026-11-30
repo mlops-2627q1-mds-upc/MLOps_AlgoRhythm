@@ -1,3 +1,4 @@
+from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 from src.domain.user import UserRole
 
@@ -27,3 +28,14 @@ class UserResponse(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+class PredictionHistoryItem(BaseModel):
+    """A historical prediction belonging to the authenticated user."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    prediction_id: int
+    song_features: dict
+    predicted_popularity: float = Field(ge=0, le=100)
+    created_at: datetime
+    model_version: str
