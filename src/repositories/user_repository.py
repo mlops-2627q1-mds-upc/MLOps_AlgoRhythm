@@ -1,4 +1,4 @@
-from domain.user import User
+from src.domain.user import User
 from sqlalchemy.orm import Session
 
 class UserRepository:

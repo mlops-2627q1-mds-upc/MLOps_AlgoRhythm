@@ -2,7 +2,6 @@
 fastapi
 uvicorn
 pydantic
-sqlalchemy>=1.4.0
 
 # Ciencia de Datos e Inferencia de ML
 scikit-learn
@@ -21,3 +20,10 @@ prometheus-client
 
 # Metrics Grafana
 psutil
+# Base de Datos
+sqlalchemy>=1.4.0
+psycopg[binary]
+
+# Seguridad y Autenticación
+PyJWT
+pwdlib[argon2]

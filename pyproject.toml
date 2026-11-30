@@ -20,13 +20,25 @@ dependencies = [
     "codecarbon>=3.3.1",
     "dagshub>=0.7.2",
     "dvc>=3.67.1",
+    "fastapi>=0.143.1",
     "great-expectations>=1.24.0",
+    "joblib>=1.6.0",
     "loguru>=0.7.3",
     "mlflow>=3.17.0",
+    "numpy>=2.4.6",
     "pandas>=3.0.6",
+    "psycopg[binary]>=3.3.9",
+    "pwdlib[argon2]>=0.4.2",
+    "pydantic>=2.13.5",
+    "pyjwt>=2.15.1",
     "pytest>=9.1.1",
+    "python-dotenv>=1.2.3",
+    "pyyaml>=6.0.3",
     "scikit-learn>=1.9.1",
     "sqlalchemy>=1.4.0",
+    "tqdm>=4.70.1",
+    "typer>=0.27.3",
+    "uvicorn>=0.54.0",
 ]
 
 
@@ -71,4 +83,12 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "integration: tests that use the trained model and DVC-managed test data",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pylint>=4.1.4",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
 ]

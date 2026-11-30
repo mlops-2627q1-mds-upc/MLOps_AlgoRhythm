@@ -1,17 +1,50 @@
 services:
   algorythm-api:
+    image: ${API_IMAGE:-algorythm-mlops-api:local}
     build:
       context: .
       dockerfile: Dockerfile
     container_name: algorythm-mlops-api
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?JWT_SECRET_KEY is required}
     ports:
       - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
     restart: always
-
 
   algorythm-test:
     build:
       context: .
       dockerfile: Dockerfile.test
-      # Optional: overrides the default CMD to run a specific test file or output verbose results
+    environment:
+      DATABASE_URL: "sqlite:////tmp/algorythm-test.db"
+      JWT_SECRET_KEY: "test-secret-key-only-for-testing"
     command: python -m pytest -v
+
+  db:
+    image: postgres:16-alpine
+    container_name: algorythm_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    ports:
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
