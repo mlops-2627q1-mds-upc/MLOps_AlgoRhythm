@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 import joblib
 from pydantic import BaseModel, Field
 from loguru import logger
+import pandas as pd
 
 from src.config import MODELS_DIR
 
@@ -12,7 +13,11 @@ from src.api.auth import get_current_user, get_admin_user
 from src.database import get_db
 from src.domain.user import User
 from src.domain import UserService
+import os
+import psutil
 
+from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_client import Counter, Histogram, Gauge
 # ------------------------------------------------------------------------------
 # 1. Variables globales y carga del modelo
 # ------------------------------------------------------------------------------
@@ -52,6 +57,29 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# --- Prometheus ---
+Instrumentator().instrument(app).expose(app)  # create /metrics
+
+PREDICTIONS_TOTAL = Counter(
+    "songpop_predictions_total",
+    "Total number of predicitons",
+)
+PREDICTED_POPULARITY = Histogram(
+    "songpop_predicted_popularity",
+    "Distribution of predicted popularity (0-100)",
+    buckets=[10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+)
+
+_proceso = psutil.Process(os.getpid())
+
+Gauge(
+      "songpop_api_memory_bytes", "RAM used by API (bytes)"
+).set_function(lambda: _proceso.memory_info().rss)
+
+Gauge(
+       "songpop_api_cpu_percent", "CPU used by API (%)"
+).set_function(lambda: _proceso.cpu_percent(interval=None))
 
 
 # ------------------------------------------------------------------------------
@@ -161,8 +189,11 @@ def predict(features: SongFeatures) -> PredictionOutput:
 
         # Activar la columna one-hot correspondiente al género recibido
         genre_column = f"genre_{genre_val}"
-        if genre_column in input_data:
-            input_data[genre_column] = 1
+        if genre_column not in input_data:
+            raise HTTPException(status_code=422, detail=f"Unknown genre: {genre_val}")
+        input_data[genre_column] = 1
+        #if genre_column in input_data:
+         #   input_data[genre_column] = 1
 
         # Crear el DataFrame de una sola fila con el orden exacto de características
         input_df = pd.DataFrame([input_data])
@@ -170,11 +201,14 @@ def predict(features: SongFeatures) -> PredictionOutput:
         # Realizar la inferencia
         prediction = model.predict(input_df)
 
+        PREDICTIONS_TOTAL.inc()
+        PREDICTED_POPULARITY.observe(float(prediction[0]))
+
         return PredictionOutput(predicted_popularity=round(float(prediction[0]), 2))
 
     except Exception as e:
         logger.error(f"Error realizando la predicción: {e}")
         raise HTTPException(
-            status_code=400, 
+            status_code=500, 
             detail=f"Error en el formato de datos o en la inferencia: {str(e)}"
         )

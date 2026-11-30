@@ -14,3 +14,10 @@ python-dotenv
 loguru
 typer
 tqdm
+
+# Prometheus
+prometheus-fastapi-instrumentator
+prometheus-client
+
+# Metrics Grafana
+psutil
