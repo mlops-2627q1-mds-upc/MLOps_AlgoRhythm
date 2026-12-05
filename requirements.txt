@@ -13,3 +13,17 @@ python-dotenv
 loguru
 typer
 tqdm
+
+# Prometheus
+prometheus-fastapi-instrumentator
+prometheus-client
+
+# Metrics Grafana
+psutil
+# Base de Datos
+sqlalchemy>=1.4.0
+psycopg[binary]
+
+# Seguridad y Autenticación
+PyJWT
+pwdlib[argon2]

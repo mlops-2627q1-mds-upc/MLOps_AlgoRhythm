@@ -1,0 +1,272 @@
+apiVersion: 1
+groups:
+    - orgId: 1
+      name: song-alerts
+      folder: SongAlgoRhythm
+      interval: 1m
+      rules:
+        - uid: eg5v2623dhuyof
+          title: API down
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg5sb7x6dvksgc
+              model:
+                editorMode: code
+                expr: up{job="songpop-api"}
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: lt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          for: 1m
+          annotations:
+            description: Prometheus cannot scrape the API. Check that the container or process is running, and look at the logs.
+            summary: The API is not responding
+          isPaused: false
+          notification_settings:
+            receiver: empty
+        - uid: bg624xx3w21hce
+          title: High CPU
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg5sb7x6dvksgc
+              model:
+                editorMode: code
+                expr: songpop_api_cpu_percent
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 80
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 5m
+          annotations:
+            description: API CPU usage has stayed above 80% for 5 minutes. Check the request rate panel for a traffic spike, and consider scaling the service or limiting traffic if the load is sustained
+            summary: The API is using a high a lot of CPU
+          isPaused: false
+          notification_settings:
+            receiver: empty
+        - uid: dg625sqn1w268f
+          title: Model or database failures
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg5sb7x6dvksgc
+              model:
+                editorMode: code
+                expr: sum(rate(http_requests_total{status="5xx", handler!="/metrics"}[1m])) or vector(0)
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 0
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: NoData
+          execErrState: Error
+          for: 1m
+          annotations:
+            description: The API has returned 5xx responses for more than 1 minute. Review the API logs for model or database failures, and check the 5xx panel in the dashboard to see which endpoint is failing.
+            summary: The API is returning server errors (5xx)
+          isPaused: false
+          notification_settings:
+            receiver: empty
+        - uid: dg625xbk120hsb
+          title: High error rate
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg5sb7x6dvksgc
+              model:
+                editorMode: code
+                expr: 100 * sum(rate(http_requests_total{status=~"4xx|5xx", handler!="/metrics"}[5m])) / sum(rate(http_requests_total{handler!="/metrics"}[5m]))
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 5
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 5m
+          annotations:
+            description: The share of 4xx and 5xx responses has stayed above 5% for 5 minutes. Check the error panels to see whether the failures are 4xx (client or data issues, such as invalid input or a changed schema) or 5xx (server issues), and whether they are concentrated in one endpoint.
+            summary: More than 5% of requests are failing
+          isPaused: false
+          notification_settings:
+            receiver: empty
+        - uid: eg62632wg4qo0b
+          title: High latency
+          condition: C
+          data:
+            - refId: A
+              relativeTimeRange:
+                from: 600
+                to: 0
+              datasourceUid: bg5sb7x6dvksgc
+              model:
+                editorMode: code
+                expr: 100 * sum(rate(http_requests_total{status=~"4xx|5xx", handler!="/metrics"}[5m])) / sum(rate(http_requests_total{handler!="/metrics"}[5m]))
+                instant: true
+                intervalMs: 1000
+                legendFormat: __auto
+                maxDataPoints: 43200
+                range: false
+                refId: A
+            - refId: C
+              queryType: expression
+              datasourceUid: __expr__
+              model:
+                conditions:
+                    - evaluator:
+                        params:
+                            - 1
+                        type: gt
+                      operator:
+                        type: and
+                      query:
+                        params:
+                            - C
+                      reducer:
+                        params: []
+                        type: last
+                      type: query
+                datasource:
+                    type: __expr__
+                    uid: __expr__
+                expression: A
+                intervalMs: 1000
+                maxDataPoints: 43200
+                refId: C
+                type: threshold
+          noDataState: OK
+          execErrState: Error
+          for: 5m
+          annotations:
+            description: The latency of /predict has stayed above 1 second for 5 minutes. Check CPU and RAM usage in the dashboard, look for a spike in request rate, and verify that the model is loaded and the database is responding.
+            summary: Prediction latency is high
+          isPaused: false
+          notification_settings:
+            receiver: empty

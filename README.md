@@ -65,3 +65,39 @@ The model predicts Spotify’s popularity score, not general music quality or an
    ```bash
    pytest -v
    ```
+
+## API continuous delivery
+
+The `Continuous Integration` workflow calls the reusable `Build and publish API image`
+workflow only after both unit and integration test jobs succeed. For pushes to `dev`
+and semantic-version tags, CD checks out the same tested commit, retrieves the
+DVC-managed model from DagsHub, builds the Docker image, smoke-tests `/health` and
+`/predict`, then publishes it to GitHub Container Registry (GHCR). It does not connect
+to or deploy onto the Virtech VM; deployment there remains a manual step.
+
+The workflow publishes immutable `sha-<commit>` tags. Successful `dev` builds also
+update the `dev` tag. For stable semantic version tags such as `v1.2.3`, CI must run on
+the tag; after that CI run succeeds, CD publishes `v1.2.3` and updates `latest`. A
+failed CI run does not publish an image. The CI workflow runs tests on `v*` tags and
+calls CD only after both test jobs succeed. CD is a reusable workflow called from CI,
+so it can run from `dev` even though `main` is the repository's default branch.
+
+The repository Actions secrets `DAGSHUB_USER` and `DAGSHUB_TOKEN` must have read access
+to the DVC model remote. The workflow uses GitHub's automatically provided
+`GITHUB_TOKEN` to publish to GHCR; grant that token package write permission through the
+workflow's permissions block. No VM SSH secrets are needed for this delivery workflow.
+
+To deploy manually, connect to the FIB network/VPN, authenticate Docker to GHCR if the
+package is private, then run these commands from the project directory on Virtech,
+replacing the tag with a published `sha-<commit>`, `dev`, or semantic version:
+
+```bash
+IMAGE_TAG=sha-REPLACE_WITH_COMMIT_SHA
+API_IMAGE="ghcr.io/mlops-2627q1-mds-upc/mlops_algorhythm:$IMAGE_TAG" \
+  docker compose pull algorythm-api
+API_IMAGE="ghcr.io/mlops-2627q1-mds-upc/mlops_algorhythm:$IMAGE_TAG" \
+  docker compose up -d --no-build algorythm-api
+```
+
+To roll back, run the same commands with the previous tested SHA tag. This delivery
+workflow does not use SSH or change the running VM automatically.

@@ -1,27 +1,24 @@
-"""User entity and song ownership behavior."""
-
-from enum import Enum
+import enum
+from sqlalchemy import Column, Enum, Integer, String, JSON
+from sqlalchemy.ext.mutable import MutableList
 from typing import Any
-from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
-
-
-class UserRole(str, Enum):
-    """Roles available to application users."""
-
-    USER = "user"
-    ADMIN = "admin"
+from src.database import Base
 
 
-class User(BaseModel):
-    """A user account and the songs saved by that account."""
+class UserRole(str, enum.Enum):
+    ADMIN = "ADMIN"
+    USER = "USER"
 
-    user_id: UUID = Field(default_factory=uuid4)
-    username: str
-    hashed_password: str
-    role: UserRole = UserRole.USER
-    stored_songs: list[dict[str, Any]] = Field(default_factory=list)
+# TODO: check fields
+class User(Base):
+    __tablename__ = "users"
+
+    user_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    username = Column(String, unique=True, index=True)
+    hashed_password = Column(String, nullable=False)
+    role = Column(Enum(UserRole), default=UserRole.USER)
+    stored_songs = Column(MutableList.as_mutable(JSON), default=list, nullable=False)
 
     def get_id(self) -> str:
         """Return the user's identifier in the string form used by the UML."""
@@ -36,7 +33,7 @@ class User(BaseModel):
         return self.role == UserRole.ADMIN
 
     def add_song(self, song: dict[str, Any]) -> None:
-        """Add a song to this user's in-memory collection.
+        """Add a song record to this user's saved-song collection.
 
         The calling service is responsible for checking ownership before it
         invokes this operation.
