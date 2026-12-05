@@ -54,6 +54,8 @@ jobs:
             tests/test_domain.py \
             tests/test_featurize.py \
             tests/test_preprocess.py \
+            tests/test_split_data.py \
+            tests/test_data_pipeline.py \
             tests/test_api_auth.py \
             tests/test_auth.py \
             tests/test_security.py \
@@ -65,7 +67,8 @@ jobs:
             --cov=src/data \
             --cov-report=term-missing \
             --cov-report=xml:reports/ci/coverage.xml \
-            --cov-report=html:reports/ci/coverage-html
+            --cov-report=html:reports/ci/coverage-html \
+            --cov-fail-under=80
 
       - name: Upload unit test reports
         if: always()
