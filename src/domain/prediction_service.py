@@ -1,0 +1,86 @@
+from typing import Any
+import pandas as pd
+from sqlalchemy.orm import Session
+
+from src.domain.prediction import Prediction
+from src.domain.user import User
+from src.repositories.prediction_repository import PredictionRepository
+
+
+class ModelUnavailableError(RuntimeError):
+    """Raised when the ML model is not loaded."""
+
+
+class InvalidPredictionInputError(ValueError):
+    """Raised when input features cannot be processed for inference."""
+
+
+class PredictionService:
+    @staticmethod
+    def _build_features_dataframe(
+        features_dict: dict[str, Any],
+        feature_names_in: Any,
+    ) -> pd.DataFrame:
+        data_dict = dict(features_dict)
+        genre_val = data_dict.pop("genre", None)
+
+        if feature_names_in is None:
+            raise InvalidPredictionInputError("Model does not expose feature_names_in_.")
+
+        input_data: dict[str, Any] = {col: 0 for col in feature_names_in}
+
+        for key, val in data_dict.items():
+            if key in input_data and val is not None:
+                input_data[key] = val
+
+        if genre_val:
+            genre_column = f"genre_{genre_val}"
+            if genre_column in input_data:
+                input_data[genre_column] = 1
+
+        return pd.DataFrame([input_data])
+
+    @staticmethod
+    def run_prediction(
+        *,
+        model: Any,
+        model_version: str,
+        features_dict: dict[str, Any],
+        db: Session | None = None,
+        current_user: User | None = None,
+        save_for_user: bool = True,
+    ) -> tuple[float, Prediction | None]:
+        if model is None:
+            raise ModelUnavailableError("Model not available.")
+
+        try:
+            input_df = PredictionService._build_features_dataframe(
+                features_dict=features_dict,
+                feature_names_in=getattr(model, "feature_names_in_", None),
+            )
+            raw_prediction = model.predict(input_df)
+            predicted_popularity = round(float(raw_prediction[0]), 2)
+        except InvalidPredictionInputError:
+            raise
+        except Exception as exc:
+            raise InvalidPredictionInputError(
+                f"Error in data format or inference: {exc}"
+            ) from exc
+
+        saved_prediction: Prediction | None = None
+        if current_user is not None and save_for_user:
+            if db is None:
+                raise RuntimeError("Required user is logged in.")
+            saved_prediction = PredictionRepository.create_prediction(
+                db=db,
+                user_id=current_user.user_id,
+                song_features=features_dict,
+                predicted_popularity=predicted_popularity,
+                model_version=model_version,
+            )
+
+        return predicted_popularity, saved_prediction
+
+    @staticmethod
+    def get_user_predictions(db: Session, user_id: int) -> list[Prediction]:
+        return PredictionRepository.get_predictions_by_user(db, user_id)

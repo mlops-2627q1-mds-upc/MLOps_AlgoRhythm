@@ -1,6 +1,6 @@
 import enum
-from sqlalchemy import Column, Enum, Integer, String, JSON
-from sqlalchemy.ext.mutable import MutableList
+from sqlalchemy import Column, Enum, Integer, String
+from sqlalchemy.orm import relationship
 from typing import Any
 
 from src.database import Base
@@ -18,7 +18,12 @@ class User(Base):
     username = Column(String, unique=True, index=True)
     hashed_password = Column(String, nullable=False)
     role = Column(Enum(UserRole), default=UserRole.USER)
-    stored_songs = Column(MutableList.as_mutable(JSON), default=list, nullable=False)
+    predictions = relationship(
+        "Prediction",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def get_id(self) -> str:
         """Return the user's identifier in the string form used by the UML."""

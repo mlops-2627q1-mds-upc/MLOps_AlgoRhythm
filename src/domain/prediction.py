@@ -13,12 +13,14 @@ from sqlalchemy import (
 )
 
 from src.database import Base
+from sqlalchemy.orm import relationship
 
 
 class Prediction(Base):
     """A successful prediction associated with an authenticated user."""
 
     __tablename__ = "predictions"
+    user = relationship("User", back_populates="predictions")
 
     prediction_id = Column(
         Integer,

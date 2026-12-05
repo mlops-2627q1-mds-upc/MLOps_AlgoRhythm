@@ -96,7 +96,6 @@ def create_admin():
             username="admin",
             hashed_password=hash_password(TEST_PASSWORD),
             role=UserRole.ADMIN,
-            stored_songs=[],
         )
 
         db.add(admin)
@@ -167,10 +166,7 @@ def test_login_success(client):
 
     response = client.post(
         "/auth/login",
-        json={
-            "username": "anna",
-            "password": TEST_PASSWORD,
-        },
+        json={"username": "anna", "password": TEST_PASSWORD},
     )
 
     assert response.status_code == 200
@@ -179,14 +175,6 @@ def test_login_success(client):
 
     assert payload["access_token"]
     assert payload["token_type"] == "bearer"
-
-    protected_response = client.get(
-        "/signed-in-endpoint",
-        headers=auth_headers(payload["access_token"]),
-    )
-
-    assert protected_response.status_code == 200
-    assert "Hello anna" in protected_response.json()["message"]
 
 
 def test_login_incorrect_password(client):
@@ -334,16 +322,7 @@ def test_admin_can_change_user_role(client):
 
     assert response.status_code == 200
     assert response.json()["role"] == "ADMIN"
-
-    user_token = login_user(client, "anna")
-
-    admin_response = client.get(
-        "/admin-endpoint",
-        headers=auth_headers(user_token),
-    )
-
-    assert admin_response.status_code == 200
-
+    
 
 def test_update_duplicate_username(client):
     user = register_user(client, "anna")
@@ -447,12 +426,10 @@ def test_deleted_user_token_is_rejected(client):
         f"/users/{user['user_id']}",
         headers=auth_headers(token),
     )
-
     assert response.status_code == 204
 
     protected_response = client.get(
-        "/signed-in-endpoint",
+        f"/users/{user['user_id']}/predictions",
         headers=auth_headers(token),
     )
-
     assert protected_response.status_code == 401

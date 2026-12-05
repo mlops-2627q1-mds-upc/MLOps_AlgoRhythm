@@ -1,33 +1,44 @@
 from contextlib import asynccontextmanager
-from typing import Dict, Any
-from fastapi import FastAPI, HTTPException, Depends, status, APIRouter
-from sqlalchemy.orm import Session
-import joblib
-import pandas as pd
-from pydantic import BaseModel, Field
+from typing import Dict, Any, List
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
 from loguru import logger
+import joblib
+from sqlalchemy.orm import Session
 
-from src.config import MODELS_DIR
-
-from src.api.auth import get_current_user, get_admin_user
-from src.database import get_db, init_db
-from src.domain.user import User, UserRole
-from src.domain import UserService
-from src.api.security import hash_password, verify_password, create_access_token
+from src.api.auth import get_admin_user, get_current_user
 from src.api.schemas import (
+    PredictionHistoryItem,
+    PredictionOutput,
+    SongFeatures,
     TokenResponse,
     UserCreate,
     UserLogin,
     UserResponse,
     UserUpdate,
 )
+from fastapi import Header
+from src.api.security import create_access_token, hash_password, verify_password, decode_access_token
+from src.config import MODELS_DIR
+from src.database import get_db, init_db
+from src.domain import UserService
+from src.domain.user import User, UserRole
+from src.repositories.user_repository import UserRepository
+from src.domain.prediction_service import (
+    InvalidPredictionInputError,
+    ModelUnavailableError,
+    PredictionService,
+)
+
 # ------------------------------------------------------------------------------
 # 1. Variables globales y carga del modelo
 # ------------------------------------------------------------------------------
 MODEL_PATH = MODELS_DIR / "random_forest.pkl"
 model: Any = None
+model_version: str = "random_forest_v1"
 
 router = APIRouter(tags=["Users & Auth"])
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -41,10 +52,14 @@ async def lifespan(app: FastAPI):
     logger.info(f"Cargando modelo pesado desde: {MODEL_PATH}")
     if not MODEL_PATH.exists():
         logger.error(f"No se encontró el archivo del modelo en {MODEL_PATH}")
-        raise FileNotFoundError(f"El archivo {MODEL_PATH} no existe. Ejecuta 'dvc pull' o entrena el modelo.")
+        raise FileNotFoundError(
+            f"El archivo {MODEL_PATH} no existe. Ejecuta 'dvc pull' o entrena el modelo."
+        )
 
     try:
         model = joblib.load(MODEL_PATH)
+        app.state.model = model
+        app.state.model_version = model_version
         logger.success("Modelo cargado exitosamente en memoria.")
     except Exception as e:
         logger.error(f"Error al cargar el modelo: {e}")
@@ -54,6 +69,7 @@ async def lifespan(app: FastAPI):
 
     logger.info("Liberando recursos y apagando API...")
     model = None
+    app.state.model = None
 
 
 # Inicialización de FastAPI
@@ -64,70 +80,63 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ------------------------------------------------------------------------------
-# 2. Esquema de entrada Pydantic (Un solo registro/canción)
-# ------------------------------------------------------------------------------
-class SongFeatures(BaseModel):
-    """
-    Esquema que define las variables de entrada requeridas para predecir
-    la popularidad de una sola canción.
-    Ajusta los nombres de las columnas a las características exactas de tu dataset.
-    """
-    danceability: float = Field(..., json_schema_extra={"example": 0.65}, description="Bailabilidad de la canción (0.0 a 1.0)")
-    energy: float = Field(..., json_schema_extra={"example": 0.82}, description="Energía de la canción (0.0 a 1.0)")
-    key: int = Field(..., json_schema_extra={"example": 5}, description="Tono de la canción (Pitch Class Notation)")
-    loudness: float = Field(..., json_schema_extra={"example": -4.2}, description="Volumen general en dB")
-    mode: int = Field(..., json_schema_extra={"example": 1}, description="Modalidad (1 = Mayor, 0 = Menor)")
-    speechiness: float = Field(..., json_schema_extra={"example": 0.05}, description="Presencia de palabras habladas")
-    acousticness: float = Field(..., json_schema_extra={"example": 0.12}, description="Acústica de la canción")
-    instrumentalness: float = Field(..., json_schema_extra={"example": 0.001}, description="Probabilidad de que sea instrumental")
-    liveness: float = Field(..., json_schema_extra={"example": 0.18}, description="Presencia de audiencia en vivo")
-    valence: float = Field(..., json_schema_extra={"example": 0.55}, description="Positividad musical (0.0 a 1.0)")
-    tempo: float = Field(..., json_schema_extra={"example": 122.0}, description="Tempo estimado en BPM")
-    duration_ms: int = Field(..., json_schema_extra={"example": 210000}, description="Duración de la canción en milisegundos")
-    explicit: int = Field(..., json_schema_extra={"example": 0}, description="1 si tiene contenido explícito, 0 en caso contrario")
-    genre: str = Field(..., json_schema_extra={"example": "pop"}, description="Género musical de la canción")
 
-    # Si tu dataset ya fue featurizado a columnas One-Hot u omitió variables de texto,
-    # asegúrate de incluir las columnas exactamente como las espera X_train.
-
-
-class PredictionOutput(BaseModel):
-    """Esquema de respuesta simple y directo."""
-    predicted_popularity: float = Field(..., json_schema_extra={"example": 75.4}, description="Popularidad predicha para la canción")
-
-
-
-# -------------- TEST AUTHORIZATION --------------
-
-@router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def create_user(payload: UserCreate, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.username == payload.username).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Username already registered.")
-
-    user = User(
-        username=payload.username,
-        hashed_password=hash_password(payload.password),  # tu función de hash
-        role=UserRole.USER,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
-
+# -------------- USER & AUTH --------------
 @router.post("/auth/login", response_model=TokenResponse)
 def sign_in(payload: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.username == payload.username).first()
+    user = UserRepository.get_user_by_username(db, payload.username)
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password.",
         )
 
-    token = create_access_token(subject=user.get_id())  # tu helper JWT
+    token = create_access_token(subject=user.get_id())
     return TokenResponse(access_token=token)
 
+@router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+def create_user(payload: UserCreate, db: Session = Depends(get_db)):
+    existing = UserRepository.get_user_by_username(db, payload.username)
+    if existing:
+        raise HTTPException(status_code=400, detail="Username already registered.")
+
+    try:
+        user = UserRepository.create_user(
+            db=db,
+            username=payload.username,
+            hashed_password=hash_password(payload.password),
+            role=UserRole.USER,
+        )
+        db.commit()
+        db.refresh(user)
+        return user
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not create user.") from exc
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_user(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    target_user = UserRepository.get_user_by_id(db, user_id)
+    if not target_user:
+        raise HTTPException(status_code=404, detail="User not found.")
+
+    try:
+        UserService.ensure_owner_or_admin(target_user, current_user)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    try:
+        UserRepository.delete_user(db, target_user)
+        db.commit()
+        return None
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not delete user.") from exc
+    
 @router.patch("/users/{user_id}", response_model=UserResponse)
 def update_user(
     user_id: int,
@@ -135,7 +144,7 @@ def update_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
+    target_user = UserRepository.get_user_by_id(db, user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found.")
 
@@ -146,9 +155,8 @@ def update_user(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     if payload.username is not None and payload.username != target_user.username:
-        taken = db.query(User).filter(User.username == payload.username).first()
-        if taken:
-            raise HTTPException(status_code=400, detail="Username already taken.")
+        if UserRepository.get_user_by_username(db, payload.username):
+            raise HTTPException(status_code=400, detail="Username already registered.")
         target_user.username = payload.username
 
     if payload.password is not None:
@@ -157,17 +165,91 @@ def update_user(
     if payload.role is not None:
         target_user.role = payload.role
 
-    db.commit()
-    db.refresh(target_user)
-    return target_user
+    try:
+        UserRepository.update_user(db, target_user)
+        db.commit()
+        db.refresh(target_user)
+        return target_user
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not update user.") from exc
 
-@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_user(
+
+# ------------------------------------------------------------------------------
+# 2. API endpoints
+# ------------------------------------------------------------------------------
+@app.get("/health", tags=["Health Check"])
+def health_check() -> Dict[str, str]:
+    """Verifica si la API está arriba y el modelo cargado correctamente."""
+    if model is None:
+        raise HTTPException(
+            status_code=503,
+            detail="El modelo aún no está listo o falló al cargar.",
+        )
+    return {"status": "ok", "model_loaded": "true"}
+
+
+@router.post("/predict", response_model=PredictionOutput, tags=["Predicciones"])
+def predict_endpoint(
+    features: SongFeatures,
+    request: Request,
+    save: bool = True,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> PredictionOutput:
+    current_model = getattr(request.app.state, "model", None) or model
+    current_version = getattr(request.app.state, "model_version", model_version)
+
+    try:
+        predicted_popularity, saved_prediction = PredictionService.run_prediction(
+            model=current_model,
+            model_version=current_version,
+            features_dict=features.model_dump(),
+            db=db,
+            current_user=current_user,
+            save_for_user=save,
+        )
+        if saved_prediction is not None:
+            db.commit()
+            db.refresh(saved_prediction)
+    except ModelUnavailableError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except InvalidPredictionInputError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        db.rollback()
+        logger.error(f"Error realizando la predicción: {exc}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Error interno al procesar la predicción.",
+        ) from exc
+
+    return PredictionOutput(
+        predicted_popularity=predicted_popularity,
+        model_version=current_version,
+        saved=saved_prediction is not None,
+        prediction_id=saved_prediction.prediction_id if saved_prediction else None,
+    )
+
+@router.get(
+    "/users/{user_id}/predictions",
+    response_model=List[PredictionHistoryItem],
+    tags=["Predicciones"],
+)
+def get_user_predictions(
     user_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
+) -> List[PredictionHistoryItem]:
+    target_user = UserRepository.get_user_by_id(db, user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found.")
 
@@ -175,112 +257,7 @@ def delete_user(
         UserService.ensure_owner_or_admin(target_user, current_user)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return PredictionService.get_user_predictions(db, user_id)
 
-    db.delete(target_user)
-    db.commit()
-    return None
-
-
-@app.get("/public-endpoint")
-def function_public_endpoint():
-    return {"message": "Welcome! Anyone can access this endpoint."}
-
-@app.get("/signed-in-endpoint")
-def function_signed_endpoint(current_user: User = Depends(get_current_user)):
-    return {
-        "message": f"Hello {current_user.username}! You have access to this signed endpoint.",
-        "user_role": current_user.role
-    }
-
-@app.get("/users/{user_id}/owner-endpoint")
-def function_owner_endpoint(
-    user_id: int,
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        UserService.ensure_owner(current_user, user_id)
-    except PermissionError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail=str(exc),
-        ) from exc
-
-    return {
-        "message": "You are the owner of this account.",
-        "user_role": current_user.role,
-    }
-
-@app.get("/admin-endpoint")
-def function_admin_endpoint(current_user: User = Depends(get_admin_user)):
-    return {
-        "message": f"Hello {current_user.username}! You have access to this admin endpoint.",
-        "user_role": current_user.role
-    }
-
-# ------------------------------------------------------------------------------
-# 3. Endpoints de la API
-# ------------------------------------------------------------------------------
-@app.get("/health", tags=["Health Check"])
-def health_check() -> Dict[str, str]:
-    """Verifica si la API está arriba y el modelo cargado correctamente."""
-    if model is None:
-        raise HTTPException(status_code=503, detail="El modelo aún no está listo o falló al cargar.")
-    return {"status": "ok", "model_loaded": "true"}
-
-@app.post("/users/{user_id}/songs")
-def add_user_song(
-    user_id: int,
-    song: SongFeatures,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
-    if not target_user:
-        raise HTTPException(status_code=404, detail="User not found.")
-
-    try:
-        UserService.add_song(target_user, song.model_dump(), current_user.get_id())
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    db.commit()
-    return {"status": "saved"}
-
-@app.post("/predict", response_model=PredictionOutput, tags=["Inferencia"])
-def predict(features: SongFeatures) -> PredictionOutput:
-    if model is None:
-        raise HTTPException(status_code=500, detail="El modelo no se encuentra disponible.")
-
-    try:
-        data_dict = features.model_dump()
-        genre_val = data_dict.pop("genre")  # Extraemos el género para el one-hot encoding
-
-        # Inicializar un diccionario con ceros para todas las columnas que el Random Forest espera
-        input_data = {col: 0 for col in model.feature_names_in_}
-
-        # Asignar los valores numéricos enviados por el usuario
-        for key, val in data_dict.items():
-            if key in input_data:
-                input_data[key] = val
-
-        # Activar la columna one-hot correspondiente al género recibido
-        genre_column = f"genre_{genre_val}"
-        if genre_column in input_data:
-            input_data[genre_column] = 1
-
-        # Crear el DataFrame de una sola fila con el orden exacto de características
-        input_df = pd.DataFrame([input_data])
-
-        # Realizar la inferencia
-        prediction = model.predict(input_df)
-
-        return PredictionOutput(predicted_popularity=round(float(prediction[0]), 2))
-
-    except Exception as e:
-        logger.error(f"Error realizando la predicción: {e}")
-        raise HTTPException(
-            status_code=400,
-            detail=f"Error en el formato de datos o en la inferencia: {str(e)}"
-        )
 
 app.include_router(router)
