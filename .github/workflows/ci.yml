@@ -49,13 +49,14 @@ jobs:
       - name: Run unit tests
         run: |
           uv run --locked pytest \
+            tests/test_api.py \
             tests/test_domain.py \
             tests/test_featurize.py \
             tests/test_preprocess.py \
-            tests/test_api_auth.py \
-            tests/test_auth.py \
             tests/test_security.py \
             tests/test_users.py \
+            tests/user_repository.py \
+            tests/prediction_repository.py \
             -v \
             --tb=short \
             --junitxml=reports/ci/unit-tests.xml \
