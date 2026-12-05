@@ -52,8 +52,6 @@ jobs:
             tests/test_domain.py \
             tests/test_featurize.py \
             tests/test_preprocess.py \
-            tests/test_api_auth.py \
-            tests/test_auth.py \
             tests/test_security.py \
             tests/test_users.py \
             -v \

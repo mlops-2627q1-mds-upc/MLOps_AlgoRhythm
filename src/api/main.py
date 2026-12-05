@@ -14,6 +14,7 @@ from src.database import get_db, init_db
 from src.domain.user import User, UserRole
 from src.domain import UserService
 from src.api.security import hash_password, verify_password, create_access_token
+from src.api.schemas import SongFeatures, PredictionOutput
 from src.api.schemas import (
     TokenResponse,
     UserCreate,
@@ -21,6 +22,7 @@ from src.api.schemas import (
     UserResponse,
     UserUpdate,
 )
+
 # ------------------------------------------------------------------------------
 # 1. Variables globales y carga del modelo
 # ------------------------------------------------------------------------------
@@ -63,39 +65,6 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
-
-# ------------------------------------------------------------------------------
-# 2. Esquema de entrada Pydantic (Un solo registro/canción)
-# ------------------------------------------------------------------------------
-class SongFeatures(BaseModel):
-    """
-    Esquema que define las variables de entrada requeridas para predecir
-    la popularidad de una sola canción.
-    Ajusta los nombres de las columnas a las características exactas de tu dataset.
-    """
-    danceability: float = Field(..., json_schema_extra={"example": 0.65}, description="Bailabilidad de la canción (0.0 a 1.0)")
-    energy: float = Field(..., json_schema_extra={"example": 0.82}, description="Energía de la canción (0.0 a 1.0)")
-    key: int = Field(..., json_schema_extra={"example": 5}, description="Tono de la canción (Pitch Class Notation)")
-    loudness: float = Field(..., json_schema_extra={"example": -4.2}, description="Volumen general en dB")
-    mode: int = Field(..., json_schema_extra={"example": 1}, description="Modalidad (1 = Mayor, 0 = Menor)")
-    speechiness: float = Field(..., json_schema_extra={"example": 0.05}, description="Presencia de palabras habladas")
-    acousticness: float = Field(..., json_schema_extra={"example": 0.12}, description="Acústica de la canción")
-    instrumentalness: float = Field(..., json_schema_extra={"example": 0.001}, description="Probabilidad de que sea instrumental")
-    liveness: float = Field(..., json_schema_extra={"example": 0.18}, description="Presencia de audiencia en vivo")
-    valence: float = Field(..., json_schema_extra={"example": 0.55}, description="Positividad musical (0.0 a 1.0)")
-    tempo: float = Field(..., json_schema_extra={"example": 122.0}, description="Tempo estimado en BPM")
-    duration_ms: int = Field(..., json_schema_extra={"example": 210000}, description="Duración de la canción en milisegundos")
-    explicit: int = Field(..., json_schema_extra={"example": 0}, description="1 si tiene contenido explícito, 0 en caso contrario")
-    genre: str = Field(..., json_schema_extra={"example": "pop"}, description="Género musical de la canción")
-
-    # Si tu dataset ya fue featurizado a columnas One-Hot u omitió variables de texto,
-    # asegúrate de incluir las columnas exactamente como las espera X_train.
-
-
-class PredictionOutput(BaseModel):
-    """Esquema de respuesta simple y directo."""
-    predicted_popularity: float = Field(..., json_schema_extra={"example": 75.4}, description="Popularidad predicha para la canción")
-
 
 
 # -------------- TEST AUTHORIZATION --------------
@@ -180,42 +149,6 @@ def delete_user(
     db.commit()
     return None
 
-
-@app.get("/public-endpoint")
-def function_public_endpoint():
-    return {"message": "Welcome! Anyone can access this endpoint."}
-
-@app.get("/signed-in-endpoint")
-def function_signed_endpoint(current_user: User = Depends(get_current_user)):
-    return {
-        "message": f"Hello {current_user.username}! You have access to this signed endpoint.",
-        "user_role": current_user.role
-    }
-
-@app.get("/users/{user_id}/owner-endpoint")
-def function_owner_endpoint(
-    user_id: int,
-    current_user: User = Depends(get_current_user),
-):
-    try:
-        UserService.ensure_owner(current_user, user_id)
-    except PermissionError as exc:
-        raise HTTPException(
-            status_code=403,
-            detail=str(exc),
-        ) from exc
-
-    return {
-        "message": "You are the owner of this account.",
-        "user_role": current_user.role,
-    }
-
-@app.get("/admin-endpoint")
-def function_admin_endpoint(current_user: User = Depends(get_admin_user)):
-    return {
-        "message": f"Hello {current_user.username}! You have access to this admin endpoint.",
-        "user_role": current_user.role
-    }
 
 # ------------------------------------------------------------------------------
 # 3. Endpoints de la API
