@@ -29,10 +29,15 @@ class PredictionRepository:
         - Do not commit inside this repository.
         - Return the created Prediction entity.
         """
-        # TODO: Implement prediction persistence.
-        raise NotImplementedError(
-            "Prediction persistence is not implemented yet."
+        prediction = Prediction(
+            user_id=user_id,
+            song_features=song_features,
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
         )
+        db.add(prediction)
+        db.flush()
+        return prediction
 
     @staticmethod
     def get_predictions_by_user(
@@ -50,7 +55,11 @@ class PredictionRepository:
         - Apply limit and offset for pagination.
         - Return an empty list when no predictions exist.
         """
-        # TODO: Implement prediction history retrieval.
-        raise NotImplementedError(
-            "Prediction history is not implemented yet."
+        return (
+            db.query(Prediction)
+            .filter(Prediction.user_id == user_id)
+            .order_by(Prediction.created_at.desc(), Prediction.prediction_id.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
         )

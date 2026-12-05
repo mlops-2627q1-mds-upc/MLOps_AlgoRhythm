@@ -1,9 +1,13 @@
 import enum
-from sqlalchemy import Column, Enum, Integer, String, JSON
-from sqlalchemy.ext.mutable import MutableList
-from typing import Any
+from sqlalchemy import Column, Enum, Integer, String
+from sqlalchemy.orm import Session, relationship
+from typing import TYPE_CHECKING, Any
+from src.domain.prediction import Prediction
 
 from src.database import Base
+
+if TYPE_CHECKING:
+    from src.domain.prediction import Prediction
 
 
 class UserRole(str, enum.Enum):
@@ -18,7 +22,12 @@ class User(Base):
     username = Column(String, unique=True, index=True)
     hashed_password = Column(String, nullable=False)
     role = Column(Enum(UserRole), default=UserRole.USER)
-    stored_songs = Column(MutableList.as_mutable(JSON), default=list, nullable=False)
+    predictions = relationship(
+        "Prediction",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def get_id(self) -> str:
         """Return the user's identifier in the string form used by the UML."""
@@ -32,10 +41,24 @@ class User(Base):
         """Return whether this user has the administrator role."""
         return self.role == UserRole.ADMIN
 
-    def add_song(self, song: dict[str, Any]) -> None:
-        """Add a song record to this user's saved-song collection.
+    def add_prediction(
+        self,
+        song_features: dict[str, Any],
+        predicted_popularity: float,
+        model_version: str,
+        db: Session | None = None,
+    ) -> "Prediction":
+        from src.domain.prediction import Prediction
 
-        The calling service is responsible for checking ownership before it
-        invokes this operation.
-        """
-        self.stored_songs.append(song)
+        prediction = Prediction(
+            user=self,
+            song_features=song_features,
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
+        )
+        self.predictions.append(prediction)
+        # TODO revise
+        if db is not None:
+            db.add(prediction)
+            db.flush()
+        return prediction

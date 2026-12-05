@@ -96,7 +96,6 @@ def create_admin():
             username="admin",
             hashed_password=hash_password(TEST_PASSWORD),
             role=UserRole.ADMIN,
-            stored_songs=[],
         )
 
         db.add(admin)

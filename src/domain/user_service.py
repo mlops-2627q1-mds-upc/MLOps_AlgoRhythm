@@ -3,6 +3,7 @@
 from typing import Any
 
 from src.domain.user import User, UserRole
+from src.domain.prediction import Prediction
 
 
 class UserService:
@@ -25,15 +26,17 @@ class UserService:
             raise PermissionError("Only admins can change user roles.")
 
     @staticmethod
-    def add_song(
+    def add_prediction(
         user: User,
-        song: dict[str, Any],
+        song_features: dict[str, Any],
+        predicted_popularity: float,
+        model_version: str,
         authenticated_user_id: int | str,
-    ) -> None:
-        """Check that the caller owns the account, then add the song.
-
-        ``authenticated_user_id`` must come from the application's
-        authentication layer; it must not be trusted from the song request.
-        """
+    ) -> Prediction:
+        """Check that the caller owns the account, then attach a prediction."""
         UserService.ensure_owner(user, authenticated_user_id)
-        user.add_song(song)
+        return user.add_prediction(
+            song_features=song_features,
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
+        )

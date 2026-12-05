@@ -181,15 +181,17 @@ def health_check() -> Dict[str, str]:
 def add_user_song(
     user_id: int,
     song: SongFeatures,
+    predicted_popularity: float,
+    model_version: str,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
+    target_user = UserRepository.get_user_by_id(db, user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found.")
 
     try:
-        UserService.add_song(target_user, song.model_dump(), current_user.get_id())
+        UserService.add_prediction(target_user, song.model_dump(), predicted_popularity, model_version, current_user.get_id())
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
