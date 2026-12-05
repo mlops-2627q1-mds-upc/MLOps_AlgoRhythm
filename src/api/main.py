@@ -13,14 +13,16 @@ from src.api.auth import get_current_user, get_admin_user
 from src.database import get_db, init_db
 from src.domain.user import User, UserRole
 from src.domain import UserService
+from src.repositories.user_repository import UserRepository
 from src.api.security import hash_password, verify_password, create_access_token
-from src.api.schemas import SongFeatures, PredictionOutput
 from src.api.schemas import (
     TokenResponse,
     UserCreate,
     UserLogin,
     UserResponse,
     UserUpdate,
+    SongFeatures,
+    PredictionOutput
 )
 
 # ------------------------------------------------------------------------------
@@ -71,31 +73,37 @@ app = FastAPI(
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 def create_user(payload: UserCreate, db: Session = Depends(get_db)):
-    existing = db.query(User).filter(User.username == payload.username).first()
+    existing = UserRepository.get_user_by_username(db, payload.username)
     if existing:
         raise HTTPException(status_code=400, detail="Username already registered.")
 
-    user = User(
-        username=payload.username,
-        hashed_password=hash_password(payload.password),  # tu función de hash
-        role=UserRole.USER,
-    )
-    db.add(user)
-    db.commit()
-    db.refresh(user)
-    return user
+    try:
+        user = UserRepository.create_user(
+            db=db,
+            username=payload.username,
+            hashed_password=hash_password(payload.password),
+            role=UserRole.USER,
+        )
+        db.commit()
+        db.refresh(user)
+        return user
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not create user.") from exc
+
 
 @router.post("/auth/login", response_model=TokenResponse)
 def sign_in(payload: UserLogin, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.username == payload.username).first()
+    user = UserRepository.get_user_by_username(db, payload.username)
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username or password.",
         )
 
-    token = create_access_token(subject=user.get_id())  # tu helper JWT
+    token = create_access_token(subject=user.get_id())
     return TokenResponse(access_token=token)
+
 
 @router.patch("/users/{user_id}", response_model=UserResponse)
 def update_user(
@@ -104,7 +112,7 @@ def update_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
+    target_user = UserRepository.get_user_by_id(db, user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found.")
 
@@ -115,9 +123,8 @@ def update_user(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     if payload.username is not None and payload.username != target_user.username:
-        taken = db.query(User).filter(User.username == payload.username).first()
-        if taken:
-            raise HTTPException(status_code=400, detail="Username already taken.")
+        if UserRepository.get_user_by_username(db, payload.username):
+            raise HTTPException(status_code=400, detail="Username already registered.")
         target_user.username = payload.username
 
     if payload.password is not None:
@@ -126,9 +133,15 @@ def update_user(
     if payload.role is not None:
         target_user.role = payload.role
 
-    db.commit()
-    db.refresh(target_user)
-    return target_user
+    try:
+        UserRepository.update_user(db, target_user)
+        db.commit()
+        db.refresh(target_user)
+        return target_user
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not update user.") from exc
+
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(
@@ -136,7 +149,7 @@ def delete_user(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    target_user = db.query(User).filter(User.user_id == user_id).first()
+    target_user = UserRepository.get_user_by_id(db, user_id)
     if not target_user:
         raise HTTPException(status_code=404, detail="User not found.")
 
@@ -145,9 +158,13 @@ def delete_user(
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    db.delete(target_user)
-    db.commit()
-    return None
+    try:
+        UserRepository.delete_user(db, target_user)
+        db.commit()
+        return None
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Could not delete user.") from exc
 
 
 # ------------------------------------------------------------------------------
