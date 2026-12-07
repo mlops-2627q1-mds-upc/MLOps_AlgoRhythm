@@ -56,8 +56,6 @@ class User(Base):
             predicted_popularity=predicted_popularity,
             model_version=model_version,
         )
-        self.predictions.append(prediction)
-        # TODO revise
         if db is not None:
             db.add(prediction)
             db.flush()
