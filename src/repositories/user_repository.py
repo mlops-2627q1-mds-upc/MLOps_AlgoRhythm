@@ -15,14 +15,17 @@ class UserRepository:
     def create_user(db: Session, username: str, hashed_password: str, role: str) -> User:
         db_user = User(username=username, hashed_password=hashed_password, role=role)
         db.add(db_user)
-        db.commit()
-        db.refresh(db_user)
+        db.flush()
         return db_user
-
-    # TODO
-    def update_user(user: User) -> User:
+    
+    @staticmethod
+    def update_user(db:Session, user: User) -> User:
+        db.add(user)
+        db.flush()
         return user
 
-    # TODO
-    def delete_user(user: User) -> None:
-        return user
+
+    @staticmethod
+    def delete_user(db: Session, user: User) -> None:
+        db.delete(user)
+        db.flush()

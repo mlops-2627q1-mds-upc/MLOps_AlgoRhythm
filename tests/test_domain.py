@@ -2,7 +2,7 @@
 
 import pytest
 from sklearn.dummy import DummyRegressor
-
+from src.domain.prediction import Prediction
 
 from src.domain import Model, User, UserRole, UserService
 
@@ -13,7 +13,6 @@ def test_user_exposes_id_username_and_role():
         username="anna",
         hashed_password="encoded-hash",
         role=UserRole.USER,
-        stored_songs=[],
     )
 
     assert user.get_id() == "1"
@@ -26,46 +25,59 @@ def test_admin_role_is_reported_by_is_admin():
         username="root",
         hashed_password="encoded-hash",
         role=UserRole.ADMIN,
-        stored_songs=[],
     )
     normal = User(
         username="anna",
         hashed_password="encoded-hash",
         role=UserRole.USER,
-        stored_songs=[],
     )
 
     assert admin.is_admin() is True
     assert normal.is_admin() is False
 
 
-def test_user_add_song_appends_song_record():
+def test_user_add_prediction_appends_prediction():
     user = User(
         username="anna",
         hashed_password="encoded-hash",
         role=UserRole.USER,
-        stored_songs=[],
     )
-    song = {"title": "Example track", "popularity": 70}
+    song_features = {"danceability": 0.7, "genre": "pop"}
 
-    user.add_song(song)
+    prediction = user.add_prediction(
+        song_features=song_features,
+        predicted_popularity=70.0,
+        model_version="random_forest_v1",
+    )
 
-    assert user.stored_songs == [song]
+    assert len(user.predictions) == 1
+    assert isinstance(user.predictions[0], Prediction)
+    assert user.predictions[0] is prediction
+    assert user.predictions[0].song_features == song_features
+    assert user.predictions[0].predicted_popularity == 70.0
+    assert user.predictions[0].model_version == "random_forest_v1"
 
 
-def test_user_service_add_song_allows_account_owner():
+def test_user_service_add_prediction_allows_account_owner():
     user = User(
         user_id=1,
         username="anna",
         hashed_password="encoded-hash",
         role=UserRole.USER,
-        stored_songs=[],
     )
-    song = {"title": "Example track"}
+    song_features = {"danceability": 0.7, "genre": "pop"}
 
-    UserService.add_song(user, song, user.user_id)
+    UserService.add_prediction(
+        user=user,
+        song_features=song_features,
+        predicted_popularity=70.0,
+        model_version="random_forest_v1",
+        authenticated_user_id=user.user_id,
+    )
 
-    assert user.stored_songs == [song]
+    assert len(user.predictions) == 1
+    assert user.predictions[0].song_features == song_features
+    
 
 def test_user_service_rejects_different_user_without_mutating_collection():
     user = User(
@@ -73,14 +85,19 @@ def test_user_service_rejects_different_user_without_mutating_collection():
         username="anna",
         hashed_password="encoded-hash",
         role=UserRole.USER,
-        stored_songs=[],
     )
-    song = {"title": "Example track"}
+    song_features = {"danceability": 0.7, "genre": "pop"}
 
     with pytest.raises(PermissionError, match="own account"):
-        UserService.add_song(user, song, "not-the-owner")
+        UserService.add_prediction(
+            user=user,
+            song_features=song_features,
+            predicted_popularity=70.0,
+            model_version="random_forest_v1",
+            authenticated_user_id="not-the-owner",
+        )
 
-    assert user.stored_songs == []
+    assert user.predictions == []
 
 
 def test_model_getters_and_model_info():

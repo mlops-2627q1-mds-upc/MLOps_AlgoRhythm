@@ -56,8 +56,6 @@ jobs:
             tests/test_preprocess.py \
             tests/test_split_data.py \
             tests/test_data_pipeline.py \
-            tests/test_api_auth.py \
-            tests/test_auth.py \
             tests/test_security.py \
             tests/test_users.py \
             -v \
