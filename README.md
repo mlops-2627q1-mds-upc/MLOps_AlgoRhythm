@@ -68,31 +68,44 @@ The model predicts Spotify’s popularity score, not general music quality or an
 
 ## API continuous delivery
 
-The `Build and deploy API` GitHub Actions workflow can check whether a GitHub-hosted
-runner can reach the FIB VM over SSH. Its `deploy` mode retrieves the DVC-managed model
-from DagsHub, builds and smoke-tests the API container, publishes a commit-tagged image
-to GitHub Container Registry, deploys it to the VM, and checks the deployed `/health`
-endpoint. Pushes to `dev` run only the network check; they do not deploy. Deployment
-can be started manually after the CI workflow is coordinated. After CI is pushed, CD
-should be connected to run only after CI succeeds.
+The `Continuous Integration` workflow calls the reusable `Build and publish API image`
+workflow only after both unit and integration test jobs succeed. For pushes to `dev`
+and semantic-version tags, CD checks out the same tested commit, retrieves the
+DVC-managed model from DagsHub, builds the Docker image, smoke-tests `/health` and
+`/predict`, then publishes it to GitHub Container Registry (GHCR). It does not connect
+to or deploy onto the Virtech VM; deployment there remains a manual step.
 
-Configure these repository Actions secrets before running the workflow:
+The workflow publishes immutable `sha-<commit>` tags. Successful `dev` builds also
+update the `dev` tag. For stable semantic version tags such as `v1.2.3`, CI must run on
+the tag; after that CI run succeeds, CD publishes `v1.2.3` and updates `latest`. A
+failed CI run does not publish an image. The CI workflow runs tests on `v*` tags and
+calls CD only after both test jobs succeed. CD is a reusable workflow called from CI,
+so it can run from `dev` even though `main` is the repository's default branch.
 
-| Secret | Value |
-| --- | --- |
-| `DAGSHUB_USER` | DagsHub username with read access to the model remote |
-| `DAGSHUB_TOKEN` | DagsHub access token with read access to the model remote |
-| `VM_HOST` | `nattech.fib.upc.edu` |
-| `VM_USER` | `alumne` |
-| `VM_SSH_KEY` | Private SSH key matching a public key authorized on the VM |
-| `VM_SSH_PORT` | `22056` |
-| `VM_DEPLOY_PATH` | `/home/alumne/MLOps_AlgoRhythm` |
-| `API_HEALTH_URL` | `http://nattech.fib.upc.edu:40560/health` |
+The repository Actions secrets `DAGSHUB_USER` and `DAGSHUB_TOKEN` must have read access
+to the DVC model remote. The workflow uses GitHub's automatically provided
+`GITHUB_TOKEN` to publish to GHCR; grant that token package write permission through the
+workflow's permissions block. No VM SSH secrets are needed for this delivery workflow.
 
-The VM must have Docker Engine and the Docker Compose plugin installed, allow SSH from
-the selected runner, and allow inbound traffic to the API port. The workflow's default
-manual mode checks only TCP network reachability; it does not use the SSH key. If that
-check fails because the VM requires the UPC VPN, use a runner inside the UPC network or
-another approved network path. The workflow uses its short-lived `GITHUB_TOKEN` to push
-and pull the image; no separate registry token is needed. Deployment is not complete
-until the repository secrets are configured and a workflow run succeeds.
+To deploy manually, connect to the FIB network/VPN, authenticate Docker to GHCR if the
+package is private, then run these commands from the project directory on Virtech,
+replacing the tag with a published `sha-<commit>`, `dev`, or semantic version:
+
+```bash
+IMAGE_TAG=sha-REPLACE_WITH_COMMIT_SHA
+API_IMAGE="ghcr.io/mlops-2627q1-mds-upc/mlops_algorhythm:$IMAGE_TAG" \
+  docker compose pull algorythm-api
+API_IMAGE="ghcr.io/mlops-2627q1-mds-upc/mlops_algorhythm:$IMAGE_TAG" \
+  docker compose up -d --no-build algorythm-api
+```
+
+To roll back, run the same commands with the previous tested SHA tag. This delivery
+workflow does not use SSH or change the running VM automatically.
+
+
+## Monitoring and Alerting
+The API exposes Prometheus metrics at `/metrics` via `prometheus-fastapi-instrumentator` alongside custom application metrics (prediction count, predicted popularity distribution, and process RAM/CPU usage), including RAM tracking for the model. Prometheus scrapes `/metrics` and Grafana visualizes time series and evaluates alert rules over the shared Docker network (`http://prometheus:9090`).
+
+Start the monitoring stack locally or on the VM from the project directory:
+```bash
+docker compose -f monitoring/docker-compose.monitoring.yml up -d

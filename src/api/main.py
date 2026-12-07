@@ -6,6 +6,7 @@ import joblib
 import pandas as pd
 from pydantic import BaseModel, Field
 from loguru import logger
+import pandas as pd
 
 from src.config import MODELS_DIR
 
@@ -13,6 +14,11 @@ from src.api.auth import get_current_user, get_admin_user
 from src.database import get_db, init_db
 from src.domain.user import User, UserRole
 from src.domain import UserService
+import os
+import psutil
+
+from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_client import Counter, Histogram, Gauge
 from src.repositories.user_repository import UserRepository
 from src.api.security import hash_password, verify_password, create_access_token
 from src.api.schemas import (
@@ -67,6 +73,62 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# --- Prometheus ---
+Instrumentator().instrument(app).expose(app)  # create /metrics
+
+PREDICTIONS_TOTAL = Counter(
+    "songpop_predictions_total",
+    "Total number of predicitons",
+)
+PREDICTED_POPULARITY = Histogram(
+    "songpop_predicted_popularity",
+    "Distribution of predicted popularity (0-100)",
+    buckets=[10, 20, 30, 40, 50, 60, 70, 80, 90, 100],
+)
+
+_proceso = psutil.Process(os.getpid())
+
+Gauge(
+      "songpop_api_memory_bytes", "RAM used by API (bytes)"
+).set_function(lambda: _proceso.memory_info().rss)
+
+Gauge(
+       "songpop_api_cpu_percent", "CPU used by API (%)"
+).set_function(lambda: _proceso.cpu_percent(interval=None))
+
+# ------------------------------------------------------------------------------
+# 2. Esquema de entrada Pydantic (Un solo registro/canción)
+# ------------------------------------------------------------------------------
+class SongFeatures(BaseModel):
+    """
+    Esquema que define las variables de entrada requeridas para predecir
+    la popularidad de una sola canción.
+    Ajusta los nombres de las columnas a las características exactas de tu dataset.
+    """
+    danceability: float = Field(..., json_schema_extra={"example": 0.65}, description="Bailabilidad de la canción (0.0 a 1.0)")
+    energy: float = Field(..., json_schema_extra={"example": 0.82}, description="Energía de la canción (0.0 a 1.0)")
+    key: int = Field(..., json_schema_extra={"example": 5}, description="Tono de la canción (Pitch Class Notation)")
+    loudness: float = Field(..., json_schema_extra={"example": -4.2}, description="Volumen general en dB")
+    mode: int = Field(..., json_schema_extra={"example": 1}, description="Modalidad (1 = Mayor, 0 = Menor)")
+    speechiness: float = Field(..., json_schema_extra={"example": 0.05}, description="Presencia de palabras habladas")
+    acousticness: float = Field(..., json_schema_extra={"example": 0.12}, description="Acústica de la canción")
+    instrumentalness: float = Field(..., json_schema_extra={"example": 0.001}, description="Probabilidad de que sea instrumental")
+    liveness: float = Field(..., json_schema_extra={"example": 0.18}, description="Presencia de audiencia en vivo")
+    valence: float = Field(..., json_schema_extra={"example": 0.55}, description="Positividad musical (0.0 a 1.0)")
+    tempo: float = Field(..., json_schema_extra={"example": 122.0}, description="Tempo estimado en BPM")
+    duration_ms: int = Field(..., json_schema_extra={"example": 210000}, description="Duración de la canción en milisegundos")
+    explicit: int = Field(..., json_schema_extra={"example": 0}, description="1 si tiene contenido explícito, 0 en caso contrario")
+    genre: str = Field(..., json_schema_extra={"example": "pop"}, description="Género musical de la canción")
+
+    # Si tu dataset ya fue featurizado a columnas One-Hot u omitió variables de texto,
+    # asegúrate de incluir las columnas exactamente como las espera X_train.
+
+
+class PredictionOutput(BaseModel):
+    """Esquema de respuesta simple y directo."""
+    predicted_popularity: float = Field(..., json_schema_extra={"example": 75.4}, description="Popularidad predicha para la canción")
+
 
 
 # -------------- TEST AUTHORIZATION --------------
@@ -217,8 +279,11 @@ def predict(features: SongFeatures) -> PredictionOutput:
 
         # Activar la columna one-hot correspondiente al género recibido
         genre_column = f"genre_{genre_val}"
-        if genre_column in input_data:
-            input_data[genre_column] = 1
+        if genre_column not in input_data:
+            raise HTTPException(status_code=422, detail=f"Unknown genre: {genre_val}")
+        input_data[genre_column] = 1
+        #if genre_column in input_data:
+         #   input_data[genre_column] = 1
 
         # Crear el DataFrame de una sola fila con el orden exacto de características
         input_df = pd.DataFrame([input_data])
@@ -226,12 +291,16 @@ def predict(features: SongFeatures) -> PredictionOutput:
         # Realizar la inferencia
         prediction = model.predict(input_df)
 
-        return PredictionOutput(predicted_popularity=round(float(prediction[0]), 2))
+        PREDICTIONS_TOTAL.inc()
+        PREDICTED_POPULARITY.observe(float(prediction[0]))
 
+        return PredictionOutput(predicted_popularity=round(float(prediction[0]), 2))
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error realizando la predicción: {e}")
+        logger.error(f"Prediction error: {e}")
         raise HTTPException(
-            status_code=400,
+            status_code=500, 
             detail=f"Error en el formato de datos o en la inferencia: {str(e)}"
         )
 
