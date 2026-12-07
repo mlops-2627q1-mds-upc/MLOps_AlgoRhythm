@@ -101,3 +101,11 @@ API_IMAGE="ghcr.io/mlops-2627q1-mds-upc/mlops_algorhythm:$IMAGE_TAG" \
 
 To roll back, run the same commands with the previous tested SHA tag. This delivery
 workflow does not use SSH or change the running VM automatically.
+
+
+## Monitoring and Alerting
+The API exposes Prometheus metrics at `/metrics` via `prometheus-fastapi-instrumentator` alongside custom application metrics (prediction count, predicted popularity distribution, and process RAM/CPU usage), including RAM tracking for the model. Prometheus scrapes `/metrics` and Grafana visualizes time series and evaluates alert rules over the shared Docker network (`http://prometheus:9090`).
+
+Start the monitoring stack locally or on the VM from the project directory:
+```bash
+docker compose -f monitoring/docker-compose.monitoring.yml up -d
