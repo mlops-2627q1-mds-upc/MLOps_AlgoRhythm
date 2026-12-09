@@ -17,7 +17,7 @@ from src.domain import UserService
 import os
 import psutil
 
-from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 from prometheus_client import Counter, Histogram, Gauge
 from src.repositories.user_repository import UserRepository
 from src.api.security import hash_password, verify_password, create_access_token
@@ -29,6 +29,10 @@ from src.api.schemas import (
     UserUpdate,
     SongFeatures,
     PredictionOutput
+)
+from src.domain.prediction_service import (
+    PredictionService,
+    UnknownGenreError,
 )
 
 # ------------------------------------------------------------------------------
@@ -75,7 +79,11 @@ app = FastAPI(
 )
 
 # --- Prometheus ---
-Instrumentator().instrument(app).expose(app)  # create /metrics
+Instrumentator().add(
+    metrics.default(
+        latency_lowr_buckets=(0.1, 0.5, 1.0, 2.0, 5.0, 10.0)
+    )
+).instrument(app).expose(app)
 
 PREDICTIONS_TOTAL = Counter(
     "songpop_predictions_total",
@@ -253,55 +261,60 @@ def add_user_song(
         raise HTTPException(status_code=404, detail="User not found.")
 
     try:
-        UserService.add_prediction(target_user, song.model_dump(), predicted_popularity, model_version, current_user.get_id())
+        UserService.add_prediction(
+            user=target_user,
+            song_features=song.model_dump(),
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
+            authenticated_user_id=current_user.get_id(),
+            db=db,
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     db.commit()
     return {"status": "saved"}
 
-@app.post("/predict", response_model=PredictionOutput, tags=["Inferencia"])
+@app.post(
+    "/predict",
+    response_model=PredictionOutput,
+    tags=["Inferencia"],
+)
 def predict(features: SongFeatures) -> PredictionOutput:
     if model is None:
-        raise HTTPException(status_code=500, detail="El modelo no se encuentra disponible.")
+        raise HTTPException(
+            status_code=500,
+            detail="El modelo no se encuentra disponible.",
+        )
 
     try:
-        data_dict = features.model_dump()
-        genre_val = data_dict.pop("genre")  # Extraemos el género para el one-hot encoding
-
-        # Inicializar un diccionario con ceros para todas las columnas que el Random Forest espera
-        input_data = {col: 0 for col in model.feature_names_in_}
-
-        # Asignar los valores numéricos enviados por el usuario
-        for key, val in data_dict.items():
-            if key in input_data:
-                input_data[key] = val
-
-        # Activar la columna one-hot correspondiente al género recibido
-        genre_column = f"genre_{genre_val}"
-        if genre_column not in input_data:
-            raise HTTPException(status_code=422, detail=f"Unknown genre: {genre_val}")
-        input_data[genre_column] = 1
-        #if genre_column in input_data:
-         #   input_data[genre_column] = 1
-
-        # Crear el DataFrame de una sola fila con el orden exacto de características
-        input_df = pd.DataFrame([input_data])
-
-        # Realizar la inferencia
-        prediction = model.predict(input_df)
+        prediction = PredictionService.predict_popularity(
+            model=model,
+            features_dict=features.model_dump(),
+        )
 
         PREDICTIONS_TOTAL.inc()
-        PREDICTED_POPULARITY.observe(float(prediction[0]))
+        PREDICTED_POPULARITY.observe(prediction)
 
-        return PredictionOutput(predicted_popularity=round(float(prediction[0]), 2))
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Prediction error: {e}")
-        raise HTTPException(
-            status_code=500, 
-            detail=f"Error en el formato de datos o en la inferencia: {str(e)}"
+        return PredictionOutput(
+            predicted_popularity=round(prediction, 2)
         )
+
+    except UnknownGenreError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+    except Exception as exc:
+        logger.error(f"Prediction error: {exc}")
+
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Error en el formato de datos o "
+                f"en la inferencia: {exc}"
+            ),
+        ) from exc
 
 app.include_router(router)

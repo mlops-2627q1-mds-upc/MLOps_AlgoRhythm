@@ -228,7 +228,7 @@ groups:
               datasourceUid: bg5sb7x6dvksgc
               model:
                 editorMode: code
-                expr: 100 * sum(rate(http_requests_total{status=~"4xx|5xx", handler!="/metrics"}[5m])) / sum(rate(http_requests_total{handler!="/metrics"}[5m]))
+                expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket{handler="/predict", method="POST"}[5m])))
                 instant: true
                 intervalMs: 1000
                 legendFormat: __auto

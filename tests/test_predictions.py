@@ -1,5 +1,5 @@
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
 from src.database import Base
@@ -10,11 +10,22 @@ from src.domain.user import User, UserRole
 @pytest.fixture()
 def db_session():
     engine = create_engine("sqlite:///:memory:")
+
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     Base.metadata.create_all(bind=engine)
     SessionLocal = sessionmaker(bind=engine)
-    with SessionLocal() as session:
-        yield session
-    Base.metadata.drop_all(bind=engine)
+
+    try:
+        with SessionLocal() as session:
+            yield session
+    finally:
+        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
 
 
 def test_prediction_instantiation_and_fields():
@@ -85,11 +96,20 @@ def test_deleting_user_deletes_associated_predictions(db_session):
     db_session.add(user)
     db_session.commit()
 
+    p1_id = p1.prediction_id
+    p2_id = p2.prediction_id
+
     assert db_session.query(Prediction).count() == 2
 
     db_session.delete(user)
     db_session.commit()
 
     assert db_session.query(Prediction).count() == 0
-    assert db_session.query(Prediction).filter_by(prediction_id=p1.prediction_id).first() is None
-    assert db_session.query(Prediction).filter_by(prediction_id=p2.prediction_id).first() is None
+
+    assert db_session.query(Prediction).filter_by(
+        prediction_id=p1_id
+    ).first() is None
+
+    assert db_session.query(Prediction).filter_by(
+        prediction_id=p2_id
+    ).first() is None
