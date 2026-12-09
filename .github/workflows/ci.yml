@@ -6,9 +6,10 @@ on:
     branches:
       - main
       - dev
-      - "feature/**"
+      - 'feature/**'
+      - 'fix/**'
     tags:
-      - "v*"
+      - 'v*'
   pull_request:
     branches:
       - main
@@ -58,6 +59,9 @@ jobs:
             tests/test_data_pipeline.py \
             tests/test_security.py \
             tests/test_users.py \
+            tests/test_predictions.py \
+            tests/test_prediction_service.py \
+            tests/test_api_prediction.py \
             -v \
             --tb=short \
             --junitxml=reports/ci/unit-tests.xml \

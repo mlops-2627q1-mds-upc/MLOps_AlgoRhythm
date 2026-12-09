@@ -14,6 +14,8 @@ class ModelUnavailableError(RuntimeError):
 class InvalidPredictionInputError(ValueError):
     """Raised when input features cannot be processed for inference."""
 
+class UnknownGenreError(InvalidPredictionInputError):
+    """Raised when the requested genre is not supported."""
 
 class PredictionService:
     @staticmethod
@@ -33,12 +35,44 @@ class PredictionService:
             if key in input_data and val is not None:
                 input_data[key] = val
 
-        if genre_val:
-            genre_column = f"genre_{genre_val}"
-            if genre_column in input_data:
-                input_data[genre_column] = 1
+        genre_column = f"genre_{genre_val}"
+
+        if genre_column not in input_data:
+            raise UnknownGenreError(
+                f"Unknown genre: {genre_val}"
+            )
+
+        input_data[genre_column] = 1
 
         return pd.DataFrame([input_data])
+
+    @staticmethod
+    def predict_popularity(
+        model: Any,
+        features_dict: dict[str, Any],
+    ) -> float:
+        """Run inference without persisting the prediction."""
+
+        if model is None:
+            raise ModelUnavailableError("Model not available.")
+
+        try:
+            input_df = PredictionService._build_features_dataframe(
+                features_dict=features_dict,
+                feature_names_in=getattr(
+                    model, "feature_names_in_", None
+                ),
+            )
+
+            return float(model.predict(input_df)[0])
+
+        except InvalidPredictionInputError:
+            raise
+
+        except Exception as exc:
+            raise InvalidPredictionInputError(
+                str(exc)
+            ) from exc
 
     @staticmethod
     def run_prediction(
@@ -50,22 +84,13 @@ class PredictionService:
         current_user: User | None = None,
         save_for_user: bool = True,
     ) -> tuple[float, Prediction | None]:
-        if model is None:
-            raise ModelUnavailableError("Model not available.")
-
-        try:
-            input_df = PredictionService._build_features_dataframe(
+        predicted_popularity = round(
+            PredictionService.predict_popularity(
+                model=model,
                 features_dict=features_dict,
-                feature_names_in=getattr(model, "feature_names_in_", None),
-            )
-            raw_prediction = model.predict(input_df)
-            predicted_popularity = round(float(raw_prediction[0]), 2)
-        except InvalidPredictionInputError:
-            raise
-        except Exception as exc:
-            raise InvalidPredictionInputError(
-                f"Error in data format or inference: {exc}"
-            ) from exc
+            ),
+            2,
+        )
 
         saved_prediction: Prediction | None = None
         if current_user is not None and save_for_user:
