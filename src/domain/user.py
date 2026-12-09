@@ -1,27 +1,33 @@
-"""User entity and song ownership behavior."""
+import enum
+from sqlalchemy import Column, Enum, Integer, String
+from sqlalchemy.orm import Session, relationship
+from typing import TYPE_CHECKING, Any
+from src.domain.prediction import Prediction
 
-from enum import Enum
-from typing import Any
-from uuid import UUID, uuid4
+from src.database import Base
 
-from pydantic import BaseModel, Field
-
-
-class UserRole(str, Enum):
-    """Roles available to application users."""
-
-    USER = "user"
-    ADMIN = "admin"
+if TYPE_CHECKING:
+    from src.domain.prediction import Prediction
 
 
-class User(BaseModel):
-    """A user account and the songs saved by that account."""
+class UserRole(str, enum.Enum):
+    ADMIN = "ADMIN"
+    USER = "USER"
 
-    user_id: UUID = Field(default_factory=uuid4)
-    username: str
-    hashed_password: str
-    role: UserRole = UserRole.USER
-    stored_songs: list[dict[str, Any]] = Field(default_factory=list)
+# TODO: check fields
+class User(Base):
+    __tablename__ = "users"
+
+    user_id = Column(Integer, primary_key=True, index=True, autoincrement=True)
+    username = Column(String, unique=True, index=True)
+    hashed_password = Column(String, nullable=False)
+    role = Column(Enum(UserRole), default=UserRole.USER)
+    predictions = relationship(
+        "Prediction",
+        back_populates="user",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     def get_id(self) -> str:
         """Return the user's identifier in the string form used by the UML."""
@@ -35,10 +41,22 @@ class User(BaseModel):
         """Return whether this user has the administrator role."""
         return self.role == UserRole.ADMIN
 
-    def add_song(self, song: dict[str, Any]) -> None:
-        """Add a song to this user's in-memory collection.
+    def add_prediction(
+        self,
+        song_features: dict[str, Any],
+        predicted_popularity: float,
+        model_version: str,
+        db: Session | None = None,
+    ) -> "Prediction":
+        from src.domain.prediction import Prediction
 
-        The calling service is responsible for checking ownership before it
-        invokes this operation.
-        """
-        self.stored_songs.append(song)
+        prediction = Prediction(
+            user=self,
+            song_features=song_features,
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
+        )
+        if db is not None:
+            db.add(prediction)
+            db.flush()
+        return prediction

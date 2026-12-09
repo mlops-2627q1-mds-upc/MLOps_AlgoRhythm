@@ -6,22 +6,24 @@
 .dvc/cache
 
 # Datasets locales (crucial omitir)
-data/
+data/*
+!data/processed/
+data/processed/*
+!data/processed/test.csv
 
 # Documentación y MkDocs
 docs/
 mkdocs.yml
-README.md
+# README.md
 
 # Código de desarrollo/entrenamiento no usado en la API
-src/data/
 src/modeling/
 src/validation/
 
 # Entornos virtuales y dependencias de desarrollo
 venv/
 .venv/
-requirements-dev.txt
+# requirements-dev.txt
 
 # Temporales y caches de Python / Pytest
 __pycache__/
@@ -31,3 +33,16 @@ __pycache__/
 .coverage
 htmlcov/
 notebooks/
+
+# Sensitive configuration
+.env
+.env.*
+!.env.example
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Test reports
+reports/
