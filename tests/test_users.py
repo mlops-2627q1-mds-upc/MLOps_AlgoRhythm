@@ -3,9 +3,10 @@
 import pytest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
+from src.domain.prediction import Prediction
 
 from src.api.main import app
 from src.api.security import hash_password, verify_password
@@ -19,6 +20,12 @@ test_engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
+
+@event.listens_for(test_engine, "connect")
+def enable_sqlite_foreign_keys(dbapi_connection, connection_record):
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.close()
 
 TestingSessionLocal = sessionmaker(
     autocommit=False,
@@ -162,7 +169,7 @@ def test_registered_password_is_hashed(client):
 # ------------------------------------------------------------------
 
 def test_login_success(client):
-    register_user(client)
+    user = register_user(client)
 
     response = client.post(
         "/auth/login",
@@ -178,6 +185,15 @@ def test_login_success(client):
 
     assert payload["access_token"]
     assert payload["token_type"] == "bearer"
+
+    protected_response = client.patch(
+        f"/users/{user['user_id']}",
+        json={"username": "anna_authenticated"},
+        headers=auth_headers(payload["access_token"]),
+    )
+
+    assert protected_response.status_code == 200
+    assert protected_response.json()["username"] == "anna_authenticated"
 
 
 def test_login_incorrect_password(client):
@@ -326,6 +342,19 @@ def test_admin_can_change_user_role(client):
     assert response.status_code == 200
     assert response.json()["role"] == "ADMIN"
 
+    target = register_user(client, "bob")
+
+    user_token = login_user(client, "anna")
+
+    admin_response = client.patch(
+        f"/users/{target['user_id']}",
+        json={"username": "bob_updated"},
+        headers=auth_headers(user_token),
+    )
+
+    assert admin_response.status_code == 200
+    assert admin_response.json()["username"] == "bob_updated"
+
 
 def test_update_duplicate_username(client):
     user = register_user(client, "anna")
@@ -431,5 +460,108 @@ def test_deleted_user_token_is_rejected(client):
     )
 
     assert response.status_code == 204
-    
-    # TODO add comprovation calling a mock function
+
+    protected_response = client.patch(
+        f"/users/{user['user_id']}",
+        json={"username": "deleted_user"},
+        headers=auth_headers(token),
+    )
+
+    assert protected_response.status_code == 401
+    assert protected_response.json()["detail"] == "User not found."
+
+# ------------------------------------------------------------------
+# Prediction persistence and authorization
+# ------------------------------------------------------------------
+
+@pytest.fixture
+def song_features():
+    return {
+        "danceability": 0.65,
+        "energy": 0.82,
+        "key": 5,
+        "loudness": -4.2,
+        "mode": 1,
+        "speechiness": 0.05,
+        "acousticness": 0.12,
+        "instrumentalness": 0.001,
+        "liveness": 0.18,
+        "valence": 0.55,
+        "tempo": 122.0,
+        "duration_ms": 210000,
+        "explicit": 0,
+        "genre": "pop",
+    }
+
+def test_owner_can_save_prediction(client, song_features):
+    user = register_user(client)
+    token = login_user(client)
+
+    response = client.post(
+        f"/users/{user['user_id']}/songs",
+        json=song_features,
+        params={
+            "predicted_popularity": 75.4,
+            "model_version": "random_forest_v1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "saved"}
+
+    with TestingSessionLocal() as db:
+        predictions = db.query(Prediction).filter_by(
+            user_id=user["user_id"]
+        ).all()
+
+        assert len(predictions) == 1
+
+        prediction = predictions[0]
+
+        assert prediction.song_features == song_features
+        assert prediction.predicted_popularity == 75.4
+        assert prediction.model_version == "random_forest_v1"
+        assert prediction.created_at is not None
+
+def test_user_cannot_save_prediction_for_another_user(
+    client, song_features
+):
+    target = register_user(client, "anna")
+    register_user(client, "bob")
+
+    token = login_user(client, "bob")
+
+    response = client.post(
+        f"/users/{target['user_id']}/songs",
+        json=song_features,
+        params={
+            "predicted_popularity": 75.4,
+            "model_version": "random_forest_v1",
+        },
+        headers=auth_headers(token),
+    )
+
+    assert response.status_code == 403
+
+    with TestingSessionLocal() as db:
+        assert db.query(Prediction).count() == 0
+
+def test_anonymous_user_cannot_save_prediction(
+    client, song_features
+):
+    user = register_user(client)
+
+    response = client.post(
+        f"/users/{user['user_id']}/songs",
+        json=song_features,
+        params={
+            "predicted_popularity": 75.4,
+            "model_version": "random_forest_v1",
+        },
+    )
+
+    assert response.status_code == 401
+
+    with TestingSessionLocal() as db:
+        assert db.query(Prediction).count() == 0

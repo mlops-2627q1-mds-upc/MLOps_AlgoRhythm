@@ -253,7 +253,14 @@ def add_user_song(
         raise HTTPException(status_code=404, detail="User not found.")
 
     try:
-        UserService.add_prediction(target_user, song.model_dump(), predicted_popularity, model_version, current_user.get_id())
+        UserService.add_prediction(
+            user=target_user,
+            song_features=song.model_dump(),
+            predicted_popularity=predicted_popularity,
+            model_version=model_version,
+            authenticated_user_id=current_user.get_id(),
+            db=db,
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
