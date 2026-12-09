@@ -17,7 +17,7 @@ from src.domain import UserService
 import os
 import psutil
 
-from prometheus_fastapi_instrumentator import Instrumentator
+from prometheus_fastapi_instrumentator import Instrumentator, metrics
 from prometheus_client import Counter, Histogram, Gauge
 from src.repositories.user_repository import UserRepository
 from src.api.security import hash_password, verify_password, create_access_token
@@ -79,7 +79,11 @@ app = FastAPI(
 )
 
 # --- Prometheus ---
-Instrumentator().instrument(app).expose(app)  # create /metrics
+Instrumentator().add(
+    metrics.default(
+        latency_lowr_buckets=(0.1, 0.5, 1.0, 2.0, 5.0, 10.0)
+    )
+).instrument(app).expose(app)
 
 PREDICTIONS_TOTAL = Counter(
     "songpop_predictions_total",
