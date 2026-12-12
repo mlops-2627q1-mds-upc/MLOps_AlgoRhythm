@@ -70,6 +70,11 @@ def one_hot_encode(df: pd.DataFrame, col: str, prefix: str, categories: list, na
         )
 
     df = df.copy()
+
+    # Explicitly convert unseen categories to missing values
+    # to preserve compatibility with future Pandas versions.
+    df[col] = df[col].where(df[col].isin(categories))
+
     df[col] = pd.Categorical(df[col], categories=categories)
     df = pd.get_dummies(df, columns=[col], prefix=prefix, dtype=int)
     logger.info("[{}] Categories encoded: {} | new shape: {}", name, len(categories), df.shape)

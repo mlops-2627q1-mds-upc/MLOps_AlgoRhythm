@@ -1,0 +1,125 @@
+name: Build and publish API image
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-publish:
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/dev' ||
+       startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      DAGSHUB_USER: ${{ secrets.DAGSHUB_USER }}
+      DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+      SOURCE_SHA: ${{ github.sha }}
+      SOURCE_REF: ${{ github.ref }}
+    steps:
+      - name: Check out the commit that passed CI
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Validate publish branch or semantic version tag
+        shell: bash
+        run: |
+          if [[ "$SOURCE_REF" == 'refs/heads/dev' ]]; then
+            echo 'Publishing the dev channel image.'
+          elif [[ "$SOURCE_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo 'Publishing a stable semantic version.'
+          else
+            echo "Unsupported source ref for publishing: $SOURCE_REF" >&2
+            exit 1
+          fi
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.5'
+          python-version: '3.11'
+          enable-cache: true
+
+      - name: Install locked project dependencies
+        run: uv sync --locked --no-dev
+
+      - name: Retrieve the trained model from DagsHub
+        shell: bash
+        run: |
+          if [[ -z "$DAGSHUB_USER" || -z "$DAGSHUB_TOKEN" ]]; then
+            echo 'DAGSHUB_USER and DAGSHUB_TOKEN repository secrets are required.' >&2
+            exit 1
+          fi
+          uv run --no-sync dvc remote modify --local origin auth basic
+          uv run --no-sync dvc remote modify --local origin user "$DAGSHUB_USER"
+          uv run --no-sync dvc remote modify --local origin password "$DAGSHUB_TOKEN"
+          uv run --no-sync dvc pull models/random_forest.pkl
+          test -s models/random_forest.pkl
+
+      - name: Build image tagged with the CI commit SHA
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sha_tag="sha-${SOURCE_SHA}"
+          echo "API_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "SHA_TAG=$sha_tag" >> "$GITHUB_ENV"
+          docker build --file Dockerfile --tag "$image:$sha_tag" .
+
+      - name: Smoke test the API container
+        shell: bash
+        run: |
+          docker run --detach --rm --name algorythm-api-smoke \
+            --publish 127.0.0.1:8080:8080 \
+            --env DATABASE_URL=sqlite:////tmp/algorythm-cd-smoke.db \
+            --env JWT_SECRET_KEY=cd-smoke-secret-only \
+            "$API_IMAGE:$SHA_TAG"
+          cleanup() { docker stop algorythm-api-smoke >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8080/health >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 5
+          done
+          if [[ "$ready" != true ]]; then
+            docker logs algorythm-api-smoke
+            echo 'The container did not become healthy.' >&2
+            exit 1
+          fi
+
+          response=$(curl --fail --silent --show-error \
+            --header 'Content-Type: application/json' \
+            --data '{"danceability":0.65,"energy":0.82,"key":5,"loudness":-4.2,"mode":1,"speechiness":0.05,"acousticness":0.12,"instrumentalness":0.001,"liveness":0.18,"valence":0.55,"tempo":122.0,"duration_ms":210000,"explicit":0,"genre":"pop"}' \
+            http://127.0.0.1:8080/predict)
+          RESPONSE="$response" python -c 'import json, math, os; value=json.loads(os.environ["RESPONSE"])["predicted_popularity"]; assert math.isfinite(value) and 0 <= value <= 100, value'
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish immutable SHA tag and moving branch or release tags
+        shell: bash
+        run: |
+          docker push "$API_IMAGE:$SHA_TAG"
+
+          if [[ "$SOURCE_REF" == 'refs/heads/dev' ]]; then
+            docker tag "$API_IMAGE:$SHA_TAG" "$API_IMAGE:dev"
+            docker push "$API_IMAGE:dev"
+          elif [[ "$SOURCE_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            version_tag="${SOURCE_REF#refs/tags/}"
+            docker tag "$API_IMAGE:$SHA_TAG" "$API_IMAGE:$version_tag"
+            docker push "$API_IMAGE:$version_tag"
+            docker tag "$API_IMAGE:$SHA_TAG" "$API_IMAGE:latest"
+            docker push "$API_IMAGE:latest"
+          fi

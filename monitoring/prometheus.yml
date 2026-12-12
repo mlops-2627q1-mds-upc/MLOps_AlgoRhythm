@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 5s   # ask every 5 seconds to APi
+
+scrape_configs:
+  - job_name: "songpop-api"
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:8080"] # change when deployed bc is a local route
