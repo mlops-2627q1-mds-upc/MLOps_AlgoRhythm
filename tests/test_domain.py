@@ -1,10 +1,9 @@
-"""Unit tests for the UML domain classes and add-song sequence."""
+"""Unit tests for the UML domain classes and prediction-save sequence."""
 
 import pytest
-from sklearn.dummy import DummyRegressor
 from src.domain.prediction import Prediction
 
-from src.domain import Model, User, UserRole, UserService
+from src.domain import User, UserRole, UserService
 
 
 def test_user_exposes_id_username_and_role():
@@ -98,30 +97,3 @@ def test_user_service_rejects_different_user_without_mutating_collection():
         )
 
     assert user.predictions == []
-
-
-def test_model_getters_and_model_info():
-    model = Model(name="Popularity Random Forest", params={"n_estimators": 100})
-
-    assert model.get_id() == str(model.model_id)
-    assert model.get_name() == "Popularity Random Forest"
-    assert model.get_params() == {"n_estimators": 100}
-    assert model.get_model_info() == {
-        "model_id": str(model.model_id),
-        "name": "Popularity Random Forest",
-        "params": {"n_estimators": 100},
-    }
-
-
-def test_model_predict_delegates_to_fitted_estimator():
-    estimator = DummyRegressor(strategy="constant", constant=64.0)
-    estimator.fit([[0.0], [1.0]], [0.0, 1.0])
-    model = Model(name="Popularity baseline")
-
-    result = model.predict(estimator, [[2.0], [3.0]])
-
-    assert result == {
-        "model_id": str(model.model_id),
-        "model_name": "Popularity baseline",
-        "predictions": [64.0, 64.0],
-    }

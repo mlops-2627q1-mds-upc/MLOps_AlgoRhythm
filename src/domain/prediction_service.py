@@ -47,34 +47,6 @@ class PredictionService:
         return pd.DataFrame([input_data])
 
     @staticmethod
-    def predict_popularity(
-        model: Any,
-        features_dict: dict[str, Any],
-    ) -> float:
-        """Run inference without persisting the prediction."""
-
-        if model is None:
-            raise ModelUnavailableError("Model not available.")
-
-        try:
-            input_df = PredictionService._build_features_dataframe(
-                features_dict=features_dict,
-                feature_names_in=getattr(
-                    model, "feature_names_in_", None
-                ),
-            )
-
-            return float(model.predict(input_df)[0])
-
-        except InvalidPredictionInputError:
-            raise
-
-        except Exception as exc:
-            raise InvalidPredictionInputError(
-                str(exc)
-            ) from exc
-
-    @staticmethod
     def run_prediction(
         *,
         model: Any,
@@ -84,13 +56,22 @@ class PredictionService:
         current_user: User | None = None,
         save_for_user: bool = True,
     ) -> tuple[float, Prediction | None]:
-        predicted_popularity = round(
-            PredictionService.predict_popularity(
-                model=model,
+        if model is None:
+            raise ModelUnavailableError("Model not available.")
+
+        try:
+            input_df = PredictionService._build_features_dataframe(
                 features_dict=features_dict,
-            ),
-            2,
-        )
+                feature_names_in=getattr(model, "feature_names_in_", None),
+            )
+            predicted_popularity = round(
+                float(model.predict(input_df)[0]),
+                2,
+            )
+        except InvalidPredictionInputError:
+            raise
+        except Exception as exc:
+            raise InvalidPredictionInputError(str(exc)) from exc
 
         saved_prediction: Prediction | None = None
         if current_user is not None and save_for_user:

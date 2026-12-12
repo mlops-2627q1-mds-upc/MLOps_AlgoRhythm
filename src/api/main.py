@@ -6,7 +6,6 @@ import joblib
 import pandas as pd
 from pydantic import BaseModel, Field
 from loguru import logger
-import pandas as pd
 
 from src.config import MODELS_DIR
 
@@ -30,11 +29,6 @@ from src.api.schemas import (
     SongFeatures,
     PredictionOutput
 )
-from src.domain.prediction_service import (
-    PredictionService,
-    UnknownGenreError,
-)
-
 # ------------------------------------------------------------------------------
 # 1. Variables globales y carga del modelo
 # ------------------------------------------------------------------------------
@@ -241,11 +235,11 @@ def delete_user(
 # 3. Endpoints de la API
 # ------------------------------------------------------------------------------
 @app.get("/health", tags=["Health Check"])
-def health_check() -> Dict[str, str]:
+def health_check() -> Dict[str, str | bool]:
     """Verifica si la API está arriba y el modelo cargado correctamente."""
     if model is None:
         raise HTTPException(status_code=503, detail="El modelo aún no está listo o falló al cargar.")
-    return {"status": "ok", "model_loaded": "true"}
+    return {"status": "ok", "model_loaded": True}
 
 @app.post("/users/{user_id}/songs")
 def add_user_song(
@@ -267,7 +261,6 @@ def add_user_song(
             predicted_popularity=predicted_popularity,
             model_version=model_version,
             authenticated_user_id=current_user.get_id(),
-            db=db,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -288,10 +281,24 @@ def predict(features: SongFeatures) -> PredictionOutput:
         )
 
     try:
-        prediction = PredictionService.predict_popularity(
-            model=model,
-            features_dict=features.model_dump(),
-        )
+        feature_data = features.model_dump()
+        genre = feature_data.pop("genre")
+        model_features = {column: 0 for column in model.feature_names_in_}
+
+        for name, value in feature_data.items():
+            if name in model_features:
+                model_features[name] = value
+
+        genre_column = f"genre_{genre}"
+        if genre_column not in model_features:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown genre: {genre}",
+            )
+        model_features[genre_column] = 1
+
+        input_dataframe = pd.DataFrame([model_features])
+        prediction = float(model.predict(input_dataframe)[0])
 
         PREDICTIONS_TOTAL.inc()
         PREDICTED_POPULARITY.observe(prediction)
@@ -300,11 +307,8 @@ def predict(features: SongFeatures) -> PredictionOutput:
             predicted_popularity=round(prediction, 2)
         )
 
-    except UnknownGenreError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
+    except HTTPException:
+        raise
 
     except Exception as exc:
         logger.error(f"Prediction error: {exc}")

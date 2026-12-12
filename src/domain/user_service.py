@@ -1,7 +1,6 @@
 """Operations that coordinate user behavior and ownership checks."""
 
 from typing import Any
-from sqlalchemy.orm import Session
 
 from src.domain.user import User, UserRole
 from src.domain.prediction import Prediction
@@ -34,7 +33,6 @@ class UserService:
             predicted_popularity: float,
             model_version: str,
             authenticated_user_id: int | str,
-            db: Session | None = None,
     ) -> Prediction:
         """Check that the caller owns the account, then attach a prediction."""
         UserService.ensure_owner(user, authenticated_user_id)
@@ -43,5 +41,4 @@ class UserService:
             song_features=song_features,
             predicted_popularity=predicted_popularity,
             model_version=model_version,
-            db=db,
         )

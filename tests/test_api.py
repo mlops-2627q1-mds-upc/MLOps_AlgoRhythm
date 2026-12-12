@@ -20,7 +20,7 @@ def test_health_with_real_trained_model():
         response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "model_loaded": "true"}
+    assert response.json() == {"status": "ok", "model_loaded": True}
 
 
 @pytest.mark.integration

@@ -43,23 +43,12 @@ def features():
     }
 
 
-def test_predict_popularity_returns_raw_value(
-    fake_model, features
-):
-    result = PredictionService.predict_popularity(
-        model=fake_model,
-        features_dict=features,
-    )
-
-    assert result == pytest.approx(75.4567)
-    fake_model.predict.assert_called_once()
-
-
 def test_prediction_preserves_feature_order(
     fake_model, features
 ):
-    PredictionService.predict_popularity(
+    PredictionService.run_prediction(
         model=fake_model,
+        model_version="random_forest_v1",
         features_dict=features,
     )
 
@@ -83,8 +72,9 @@ def test_prediction_does_not_modify_original_features(
 ):
     original = features.copy()
 
-    PredictionService.predict_popularity(
+    PredictionService.run_prediction(
         model=fake_model,
+        model_version="random_forest_v1",
         features_dict=features,
     )
 
@@ -97,8 +87,9 @@ def test_prediction_rejects_unknown_genre(
     features["genre"] = "unknown_genre"
 
     with pytest.raises(UnknownGenreError):
-        PredictionService.predict_popularity(
+        PredictionService.run_prediction(
             model=fake_model,
+            model_version="random_forest_v1",
             features_dict=features,
         )
 
@@ -107,8 +98,9 @@ def test_prediction_rejects_unknown_genre(
 
 def test_prediction_rejects_unavailable_model(features):
     with pytest.raises(ModelUnavailableError):
-        PredictionService.predict_popularity(
+        PredictionService.run_prediction(
             model=None,
+            model_version="random_forest_v1",
             features_dict=features,
         )
 
@@ -119,8 +111,9 @@ def test_prediction_rejects_missing_model_features(
     fake_model.feature_names_in_ = None
 
     with pytest.raises(InvalidPredictionInputError):
-        PredictionService.predict_popularity(
+        PredictionService.run_prediction(
             model=fake_model,
+            model_version="random_forest_v1",
             features_dict=features,
         )
 
@@ -136,8 +129,9 @@ def test_prediction_handles_model_error(
         InvalidPredictionInputError,
         match="Inference failed",
     ):
-        PredictionService.predict_popularity(
+        PredictionService.run_prediction(
             model=fake_model,
+            model_version="random_forest_v1",
             features_dict=features,
         )
 
