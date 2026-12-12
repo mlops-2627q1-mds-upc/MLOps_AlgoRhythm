@@ -51,11 +51,11 @@ class User(Base):
         from src.domain.prediction import Prediction
 
         prediction = Prediction(
-            user=self,
             song_features=song_features,
             predicted_popularity=predicted_popularity,
             model_version=model_version,
         )
+        self.predictions.append(prediction)
         if db is not None:
             db.add(prediction)
             db.flush()
