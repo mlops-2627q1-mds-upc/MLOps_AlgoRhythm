@@ -34,7 +34,7 @@ let historyRequest = 0;
 const PAGE_SIZE = 10;
 let saving = false;
 let signingIn = false;
-const secureLogin = window.isSecureContext;
+const secureLogin = window.isSecureContext || (window.location.hostname === "nattech.fib.upc.edu" && window.location.port === "40562");
 const MODEL_VERSION = "random_forest_v1";
 
 function element(tag,className,text) {
