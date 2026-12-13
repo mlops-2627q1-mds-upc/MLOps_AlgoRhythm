@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AlgoRhythm | Song popularity predictor</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="./"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>AlgoRhythm</a>
+    <span id="health" role="status" class="health">Checking API…</span>
+    <section class="account-panel" aria-label="Account">
+      <div class="account-status">
+        <strong id="account-name">Guest user</strong>
+        <span id="account-description">You can predict without signing in.</span>
+      </div>
+      <form id="login-form" class="login-form">
+        <label for="username">Username<input id="username" name="username" autocomplete="username" required maxlength="50"></label>
+        <label for="password">Password<input type="password" id="password" name="password" autocomplete="current-password" required></label>
+        <button type="submit" id="login-button" class="secondary">Sign in</button>
+      </form>
+      <button type="button" id="logout-button" class="secondary" hidden>Sign out</button>
+      <p id="account-message" role="status" class="account-message"></p>
+    </section>
+  </header>
+  <main>
+    <section class="intro">
+      <h1>Song popularity predictor</h1>
+      <p>Explore audio features with our trained Random Forest model.</p>
+    </section>
+    <div class="workspace">
+      <form id="prediction-form" class="panel">
+        <div class="heading"><div><h2>Audio features</h2><p>Adjust the values or use the example track.</p></div><button type="reset" class="secondary">Reset example</button></div>
+        <fieldset class="feature-group identity">
+          <legend>Musical identity</legend>
+          <div class="genre-picker">
+            <label for="genre">Genre <span id="genre-count" class="hint">114 available</span></label>
+            <input id="genre" name="genre" list="genre-options" value="pop" placeholder="Type or select a genre…" autocomplete="off" required>
+            <datalist id="genre-options"></datalist>
+            <div id="genre-shortcuts" class="shortcuts" aria-label="Popular genres"></div>
+          </div>
+          <div id="identity-fields" class="identity-fields"></div>
+        </fieldset>
+        <fieldset class="feature-group">
+          <legend>Audio characteristics</legend>
+          <div id="audio-fields" class="slider-grid"></div>
+        </fieldset>
+        <fieldset class="feature-group">
+          <legend>Technical characteristics</legend>
+          <div id="technical-fields" class="slider-grid"></div>
+        </fieldset>
+        <button type="submit" id="predict" class="primary">Predict popularity <span aria-hidden="true">→</span></button>
+        <p id="message" role="alert" class="message"></p>
+      </form>
+      <aside class="panel result">
+        <h2>Prediction result</h2>
+        <p>Estimated popularity score</p>
+        <div class="score" id="score-ring"><div><output id="score" aria-live="polite">—</output><small>/ 100</small></div></div>
+        <div class="scale"><span>0 · Low</span><span>100 · High</span></div>
+        <p id="result-copy">Run a prediction to see the model's estimate.</p>
+        <div class="model"><span>Model</span><strong>Random Forest</strong><span>Inference</span><strong>Live API</strong></div>
+        <p class="note">This is a model estimate, not a guarantee of future popularity.</p>
+        <div class="save-area">
+          <button type="button" class="secondary save-button" id="save-button" disabled>Save prediction</button>
+          <p id="save-message" role="status" class="note">Sign in to save predictions.</p>
+        </div>
+      </aside>
+      <aside id="session-history" class="panel session-history" aria-label="Prediction history" hidden>
+          <h2>My prediction history</h2>
+          <p class="note">Saved predictions from your account.</p>
+          <p id="history-status" class="note" role="status"></p>
+          <ul id="session-items"></ul>
+          <div class="history-pagination">
+            <button id="history-prev" class="secondary" type="button" disabled>Previous</button>
+            <span id="history-page" class="note">Page 1</span>
+            <button id="history-next" class="secondary" type="button" disabled>Next</button>
+          </div>
+          <button id="history-retry" class="secondary" type="button" hidden>Retry</button>
+      </aside>
+    </div>
+    <footer><span>UPC · MLOps course project</span><nav><a href="/api/health" target="_blank" rel="noopener">API health ↗</a><a href="http://nattech.fib.upc.edu:40560/docs" target="_blank" rel="noopener">API docs ↗</a><a href="http://nattech.fib.upc.edu:40561" target="_blank" rel="noopener">Monitoring ↗</a></nav></footer>
+  </main>
+</body>
+</html>

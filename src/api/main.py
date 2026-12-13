@@ -1,6 +1,6 @@
 from contextlib import asynccontextmanager
 from typing import Dict, Any
-from fastapi import FastAPI, HTTPException, Depends, status, APIRouter
+from fastapi import FastAPI, HTTPException, Depends, status, APIRouter, Query, Response
 from sqlalchemy.orm import Session
 import joblib
 import pandas as pd
@@ -20,6 +20,7 @@ import psutil
 from prometheus_fastapi_instrumentator import Instrumentator, metrics
 from prometheus_client import Counter, Histogram, Gauge
 from src.repositories.user_repository import UserRepository
+from src.repositories.prediction_repository import PredictionRepository
 from src.api.security import hash_password, verify_password, create_access_token
 from src.api.schemas import (
     TokenResponse,
@@ -28,7 +29,8 @@ from src.api.schemas import (
     UserResponse,
     UserUpdate,
     SongFeatures,
-    PredictionOutput
+    PredictionOutput,
+    PredictionHistoryItem,
 )
 from src.domain.prediction_service import (
     PredictionService,
@@ -274,6 +276,35 @@ def add_user_song(
 
     db.commit()
     return {"status": "saved"}
+
+
+@app.get(
+    "/users/{user_id}/songs",
+    response_model=list[PredictionHistoryItem],
+    tags=["Users & Auth"],
+)
+def get_user_songs(
+    user_id: int,
+    response: Response,
+    limit: int = Query(default=10, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Return a page of predictions belonging to the authenticated user."""
+    if current_user.user_id != user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only access your own predictions.",
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+    return PredictionRepository.get_predictions_by_user(
+        db=db,
+        user_id=current_user.user_id,
+        limit=limit,
+        offset=offset,
+    )
 
 @app.post(
     "/predict",
