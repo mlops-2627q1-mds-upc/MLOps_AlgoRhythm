@@ -1,0 +1,16 @@
+services:
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: algorhythm-frontend:local
+    container_name: algorhythm-frontend
+    restart: unless-stopped
+    ports:
+      - "${FRONTEND_PORT:-8082}:80"
+    networks:
+      - backend
+networks:
+  backend:
+    external: true
+    name: "${API_NETWORK:-algorhythm-deploy_default}"

@@ -565,3 +565,62 @@ def test_anonymous_user_cannot_save_prediction(
 
     with TestingSessionLocal() as db:
         assert db.query(Prediction).count() == 0
+
+def test_prediction_history_requires_authentication(client):
+    response = client.get("/users/1/songs")
+    assert response.status_code == 401
+
+
+def test_prediction_history_pagination_and_ownership(client, song_features):
+    def create_account(username):
+        credentials = {"username": username, "password": "HistoryTest123!"}
+        registration = client.post("/users", json=credentials)
+        assert registration.status_code == 201, registration.text
+        login = client.post("/auth/login", json=credentials)
+        assert login.status_code == 200, login.text
+        return registration.json()["user_id"], {
+            "Authorization": "Bearer " + login.json()["access_token"]
+        }
+
+    owner_id, owner_headers = create_account("history_test_owner")
+    other_id, other_headers = create_account("history_test_other")
+    owner_path = f"/users/{owner_id}/songs"
+    other_path = f"/users/{other_id}/songs"
+
+    empty = client.get(owner_path, headers=owner_headers)
+    assert empty.status_code == 200, empty.text
+    assert empty.json() == []
+
+    for score in [61.0, 62.0, 63.0, 64.0, 65.0]:
+        response = client.post(
+            owner_path,
+            json=song_features,
+            params={
+                "predicted_popularity": score,
+                "model_version": "random_forest_v1",
+            },
+            headers=owner_headers,
+        )
+        assert response.status_code == 200, response.text
+
+    page1 = client.get(owner_path, params={"limit": 2, "offset": 0}, headers=owner_headers)
+    page2 = client.get(owner_path, params={"limit": 2, "offset": 2}, headers=owner_headers)
+    page3 = client.get(owner_path, params={"limit": 2, "offset": 4}, headers=owner_headers)
+    page4 = client.get(owner_path, params={"limit": 2, "offset": 6}, headers=owner_headers)
+    for response in [page1, page2, page3, page4]:
+        assert response.status_code == 200, response.text
+
+    items = page1.json() + page2.json() + page3.json()
+    assert [item["predicted_popularity"] for item in items] == [65, 64, 63, 62, 61]
+    assert len({item["prediction_id"] for item in items}) == 5
+    assert page4.json() == []
+    assert page1.headers["cache-control"] == "no-store"
+
+    other_history = client.get(other_path, headers=other_headers)
+    assert other_history.status_code == 200
+    assert other_history.json() == []
+    assert client.get(owner_path, headers=other_headers).status_code == 403
+    assert client.get(other_path, headers=owner_headers).status_code == 403
+
+    for params in [{"limit": 0}, {"limit": 101}, {"offset": -1}]:
+        assert client.get(owner_path, params=params, headers=owner_headers).status_code == 422
